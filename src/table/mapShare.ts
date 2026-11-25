@@ -10,17 +10,22 @@
 
    A player downloads what the reference names, checks it against the hash the
    GM signed (blobs.ts), and shows it. Players never learn that the GM holds
-   other maps. */
+   other maps.
+
+   A live map's later versions come as PIECES (tableLive.ts): squares cut from
+   the new picture, laid in order over the picture players have. Each piece is
+   a file like the picture; the socket carries the whole list every time
+   (`mapp`), so a latecomer gets the picture and then its pieces. */
 
 import { MissingFileError } from './blobs';
 import type { BlobChannel } from './blobs';
 import { formatLobbyId } from './encoding';
 import { HOST_BEAT_MS, openLink, parseLink } from '../lib/tableLink';
 import { parseHide, parseObjects } from '../lib/tableLink';
-import type { HideKind, LinkMessage, MapObjectInfo, PlayerHide } from '../lib/tableLink';
+import type { HideKind, LinkMessage, LinkPatch, MapObjectInfo, PlayerHide } from '../lib/tableLink';
 import { idbDel, idbGet, idbSet } from '../state/idb';
 import { LIMITS } from './protocol';
-import type { Body, WireFile } from './protocol';
+import type { Body, WireFile, WireMapPatch } from './protocol';
 import type { TableApi } from './link';
 import { cleanText } from './validate';
 
@@ -58,6 +63,15 @@ export interface MapEntry {
     hide: PlayerHide;
 }
 
+/** A piece over the picture on screen, at (x, y) in its pixels. */
+export interface PatchView {
+    url: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+}
+
 export interface MapView {
     /** On screen for the players. */
     show: boolean;
@@ -74,10 +88,12 @@ export interface MapView {
     ready: boolean;
     /** GM: every map held, in the order they arrived. Empty for a player. */
     entries: MapEntry[];
+    /** The pieces over the picture, in order, as far as they have arrived. */
+    patches: PatchView[];
 }
 
 export function emptyMapView(): MapView {
-    return { show: false, title: '', live: false, url: null, w: 0, h: 0, loading: null, error: '', ready: false, entries: [] };
+    return { show: false, title: '', live: false, url: null, w: 0, h: 0, loading: null, error: '', ready: false, entries: [], patches: [] };
 }
 
 interface Staged {
@@ -94,7 +110,25 @@ interface Staged {
     blob: Blob;
     /** A Map Maker map's objects, as the picture was drawn. */
     objects?: MapObjectInfo[];
+    /** The Map Maker's name for the picture: pieces say which they go over. */
+    gen?: string;
+    /** Pieces laid over the picture since, in order. */
+    patches?: StagedPatch[];
 }
+
+interface StagedPatch {
+    file: WireFile;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    blob: Blob;
+}
+
+const isStagedPatch = (p: unknown): p is StagedPatch => {
+    const r = p as StagedPatch | null;
+    return !!r && r.blob instanceof Blob && !!r.file && [r.x, r.y, r.w, r.h].every((v) => typeof v === 'number');
+};
 
 interface Saved {
     entries: Staged[];
@@ -119,7 +153,10 @@ function readSaved(raw: unknown): Saved | null {
                 if (h) hide[k] = h;
             }
         }
-        for (const e of entries) e.objects = e.objects ? parseObjects(e.objects) ?? [] : [];
+        for (const e of entries) {
+            e.objects = e.objects ? parseObjects(e.objects) ?? [] : [];
+            e.patches = Array.isArray(e.patches) ? e.patches.filter(isStagedPatch) : [];
+        }
         return { entries, active, hide };
     }
     const s = r.staged;
@@ -184,6 +221,13 @@ export class MapShare {
     private hides: Record<string, PlayerHide> = {};
     /** GM: object URLs of the held pictures, by file id. */
     private urls = new Map<string, string>();
+    /** Player: the pieces' list for the picture on screen (or on its way),
+        and the pieces of it already here, by file id. */
+    private patchRev = 0;
+    private wanted: Extract<Body, { k: 'mapp' }> | null = null;
+    private patchUrls = new Map<string, string>();
+    private patching = false;
+    private patchRetry: number | null = null;
     /** Player: the file on screen, and the one being fetched. */
     private currentFile = '';
     private fetching = '';
@@ -260,6 +304,9 @@ export class MapShare {
         if (this.view.url && !this.host) URL.revokeObjectURL(this.view.url);
         for (const url of this.urls.values()) URL.revokeObjectURL(url);
         this.urls.clear();
+        this.dropPatches();
+        this.wanted = null;
+        this.patchRev = 0;
         for (const q of this.queued.values()) q.skip();
         this.queued.clear();
         this.view = emptyMapView();
@@ -288,13 +335,18 @@ export class MapShare {
         return this.entries.find((e) => e.key === this.active) ?? null;
     }
 
-    private urlOf(s: Staged): string {
+    private urlOf(s: { file: WireFile; blob: Blob }): string {
         let url = this.urls.get(s.file.id);
         if (!url) {
             url = URL.createObjectURL(s.blob);
             this.urls.set(s.file.id, url);
         }
         return url;
+    }
+
+    /** Every file an entry holds at the relay: its picture and its pieces. */
+    private filesOf(e: Staged): WireFile[] {
+        return [e.file, ...(e.patches ?? []).map((p) => p.file)];
     }
 
     /** The GM's own screen shows exactly the picture players get, and the
@@ -308,7 +360,7 @@ export class MapShare {
             hide: (e.mapId && this.hides[e.mapId]) || { kinds: [], ids: [] },
         }));
         /* Pictures no entry holds any more. */
-        const held = new Set(this.entries.map((e) => e.file.id));
+        const held = new Set(this.entries.flatMap((e) => this.filesOf(e).map((f) => f.id)));
         for (const [id, url] of this.urls) {
             if (!held.has(id)) { URL.revokeObjectURL(url); this.urls.delete(id); }
         }
@@ -321,6 +373,7 @@ export class MapShare {
             url: s ? this.urlOf(s) : null,
             w: s?.w ?? 0,
             h: s?.h ?? 0,
+            patches: (s?.patches ?? []).map((p) => ({ url: this.urlOf(p), x: p.x, y: p.y, w: p.w, h: p.h })),
         });
     }
 
@@ -337,9 +390,20 @@ export class MapShare {
         return { k: 'map', rev: this.rev, show: false, title: '', live: false, image: null };
     }
 
+    /** The pieces over the map on show, or null when it has none. */
+    private patchBody(): Body | null {
+        const s = this.activeEntry();
+        if (!s?.patches?.length) return null;
+        this.patchRev = Math.max(this.patchRev + 1, Math.round(this.api.clock.now()));
+        const patches: WireMapPatch[] = s.patches.map((p) => ({ file: p.file, x: p.x, y: p.y, w: p.w, h: p.h }));
+        return { k: 'mapp', rev: this.patchRev, base: s.file.id, patches };
+    }
+
     private announce(): void {
         this.rev = Math.max(this.rev + 1, Math.round(this.api.clock.now()));
         void this.api.publish(this.body());
+        const p = this.patchBody();
+        if (p) void this.api.publish(p);
         this.beatNow();
     }
 
@@ -348,6 +412,8 @@ export class MapShare {
         if (!this.host) return;
         if (this.rev === 0) this.rev = Math.round(this.api.clock.now());
         void this.api.publish(this.body());
+        const p = this.patchBody();
+        if (p) void this.api.publish(p);
     }
 
     /** Puts one map on show — the others stay with the GM — or, with null,
@@ -380,7 +446,7 @@ export class MapShare {
         this.showLocal();
         if (wasActive) this.announce();
         else this.beatNow();
-        void this.files()?.remove(old.file.id);
+        for (const f of this.filesOf(old)) void this.files()?.remove(f.id);
     }
 
     /** Keeps a live map's landmark, token or label off the players' picture,
@@ -453,7 +519,7 @@ export class MapShare {
         one still waiting. */
     private stage(
         key: string, blob: Blob, w: number, h: number, title: string, live: boolean, mapId: string | null,
-        objects: MapObjectInfo[] = [],
+        objects: MapObjectInfo[] = [], gen?: string,
     ): Promise<void> {
         const run = async () => {
             const files = this.files();
@@ -461,7 +527,7 @@ export class MapShare {
             if (!this.entries.some((e) => e.key === key) && this.entries.length >= MAX_TABLE_MAPS) {
                 throw new Error('The table holds ' + MAX_TABLE_MAPS + ' maps at most: remove one first.');
             }
-            const held = this.entries.filter((e) => e.key !== key).reduce((n, e) => n + e.file.size, 0);
+            const held = this.entries.filter((e) => e.key !== key).reduce((n, e) => n + this.filesOf(e).reduce((m, f) => m + f.size, 0), 0);
             if (held + blob.size > MAP_BUDGET) {
                 throw new Error('The table’s maps would pass ' + MAP_BUDGET / 1024 / 1024 + ' MB: remove one first.');
             }
@@ -473,14 +539,15 @@ export class MapShare {
                 const file = await files.upload(blob, (f) => this.set({ loading: f }));
                 if (this.droppedWhileUploading) { void files.remove(file.id); return; }
                 const old = this.entries.find((e) => e.key === key);
-                const next: Staged = { key, file, w, h, title, live, mapId, blob, objects };
+                const next: Staged = { key, file, w, h, title, live, mapId, blob, objects, gen, patches: [] };
                 this.entries = old ? this.entries.map((e) => (e.key === key ? next : e)) : [...this.entries, next];
                 this.save();
                 this.showLocal();
                 if (this.active === key) this.announce();
                 else this.beatNow();
                 if (old && old.file.id !== file.id) {
-                    window.setTimeout(() => { void files.remove(old.file.id); }, RETIRE_MS);
+                    const gone = this.filesOf(old);
+                    window.setTimeout(() => { for (const f of gone) void files.remove(f.id); }, RETIRE_MS);
                 }
             } finally {
                 this.uploading = false;
@@ -507,6 +574,68 @@ export class MapShare {
         void next.run().catch(() => { /* reported by its own caller */ }).finally(() => this.drain());
     }
 
+    /** Pieces of a live map's new version, from the Map Maker: uploaded in
+        order and laid over the picture they were cut for. Through the same
+        queue as pictures, so a picture and its pieces arrive in order. */
+    private stagePatches(key: string, base: string, patches: LinkPatch[], objects: MapObjectInfo[], seq: number): Promise<void> {
+        const run = async () => {
+            const files = this.files();
+            if (!files) throw new Error('Not connected to a table.');
+            const e = this.entries.find((x) => x.key === key);
+            /* The table holds another picture of this map than the pieces were
+               cut for (it was reloaded, or a send failed): the Map Maker sends
+               the map whole next time. */
+            if (!e || e.gen !== base) throw new Error('The table has another picture of this map.');
+            const have = e.patches ?? [];
+            if (have.length + patches.length > LIMITS.MAX_MAP_PATCHES) throw new Error('Too many pieces over one picture.');
+            if (patches.some((p) => p.x + p.w > e.w || p.y + p.h > e.h || !p.image.type.startsWith('image/'))) {
+                throw new Error('A piece does not fit the picture.');
+            }
+            const size = patches.reduce((n, p) => n + p.image.size, 0);
+            const held = this.entries.reduce((n, x) => n + this.filesOf(x).reduce((m, f) => m + f.size, 0), 0);
+            if (held + size > MAP_BUDGET) throw new Error('The table’s maps would pass ' + MAP_BUDGET / 1024 / 1024 + ' MB: remove one first.');
+            this.uploading = true;
+            this.uploadingKey = key;
+            this.droppedWhileUploading = false;
+            this.set({ loading: 0, error: '' });
+            const added: StagedPatch[] = [];
+            try {
+                for (const [i, p] of patches.entries()) {
+                    const file = await files.upload(p.image, (f) => this.set({ loading: (i + f) / patches.length }));
+                    added.push({ file, x: p.x, y: p.y, w: p.w, h: p.h, blob: p.image });
+                }
+                const now = this.entries.find((x) => x.key === key);
+                if (this.droppedWhileUploading || !now || now.gen !== base) {
+                    for (const a of added) void files.remove(a.file.id);
+                    if (!this.droppedWhileUploading) throw new Error('The table has another picture of this map.');
+                    return;
+                }
+                this.entries = this.entries.map((x) => (x.key === key
+                    ? { ...x, objects, patches: [...(x.patches ?? []), ...added] } : x));
+                this.save();
+                this.showLocal();
+                if (this.active === key) {
+                    const b = this.patchBody();
+                    if (b) void this.api.publish(b);
+                }
+                this.beatNow();
+            } catch (err) {
+                for (const a of added) void files.remove(a.file.id);
+                throw err;
+            } finally {
+                this.uploading = false;
+                this.uploadingKey = '';
+                this.set({ loading: null });
+            }
+        };
+        if (this.uploading) {
+            return new Promise<void>((resolve, reject) => {
+                this.queued.set(key + '#' + seq, { run: () => run().then(resolve, reject), skip: resolve });
+            });
+        }
+        return run().finally(() => this.drain());
+    }
+
     /** A player could not fetch one of the maps: look at the relay soon. The
         reports are the players' to send, and every look is a request to the
         relay for each map held, so looks are paced — at once after a quiet
@@ -530,17 +659,42 @@ export class MapShare {
         const found = await files.inventory();
         if (!found) return;
         for (const s of [...this.entries]) {
-            if (found.has(s.file)) continue;
+            if (this.filesOf(s).every((f) => found.has(f))) continue;
             if (!this.entries.some((e) => e.key === s.key && e.file.id === s.file.id)) continue;
             try {
-                await this.stage(s.key, s.blob, s.w, s.h, s.title, s.live, s.mapId, s.objects);
+                await this.restore(s, found);
             } catch { /* tried again at the next check */ }
+        }
+    }
+
+    /** Puts back whatever of one entry the relay lost — its picture, any of
+        its pieces — under new ids, keeping the pieces in their places: the
+        Map Maker's next pieces still go over the same picture. */
+    private async restore(s: Staged, found: { has(f: WireFile): boolean }): Promise<void> {
+        const files = this.files();
+        if (!files || this.uploading) return;
+        this.uploading = true;
+        try {
+            const file = found.has(s.file) ? s.file : await files.upload(s.blob);
+            const patches: StagedPatch[] = [];
+            for (const p of s.patches ?? []) patches.push(found.has(p.file) ? p : { ...p, file: await files.upload(p.blob) });
+            if (!this.entries.some((e) => e.key === s.key && e.file.id === s.file.id)) {
+                if (file !== s.file) void files.remove(file.id);
+                return;
+            }
+            this.entries = this.entries.map((e) => (e.key === s.key ? { ...e, file, patches } : e));
+            this.save();
+            this.showLocal();
+            if (this.active === s.key) this.announce();
+        } finally {
+            this.uploading = false;
+            this.drain();
         }
     }
 
     /** A player could not fetch this file. */
     missing(fileId: string): boolean {
-        return this.entries.some((e) => e.file.id === fileId);
+        return this.entries.some((e) => this.filesOf(e).some((f) => f.id === fileId));
     }
 
     /* ------------------------------------------------ the Map Maker's line */
@@ -588,6 +742,16 @@ export class MapShare {
             this.activate('mm:' + m.mapId);
             return;
         }
+        if (m.t === 'patch') {
+            let error = '';
+            try {
+                await this.stagePatches('mm:' + m.mapId, m.base, m.patches, m.objects, m.seq);
+            } catch (e) {
+                error = e instanceof Error ? e.message : 'The table could not take the map.';
+            }
+            this.post({ t: 'ack', seq: m.seq, ok: !error, error });
+            return;
+        }
         if (m.t !== 'image') return;
 
         let error = '';
@@ -596,7 +760,7 @@ export class MapShare {
             const title = cleanText(m.title, LIMITS.MAX_TITLE) || 'Map';
             const w = Math.round(m.w), h = Math.round(m.h);
             if (!(w > 0 && h > 0 && w <= LIMITS.MAX_MAP_SIDE && h <= LIMITS.MAX_MAP_SIDE)) throw new Error('That picture is too big.');
-            await this.stage('mm:' + m.mapId, m.image, w, h, title, m.live, m.mapId, m.objects);
+            await this.stage('mm:' + m.mapId, m.image, w, h, title, m.live, m.mapId, m.objects, m.gen);
             /* A World Builder scene: on show at once, and the one it takes
                over from leaves the table — players moved on from it. */
             if (m.show) this.activate('mm:' + m.mapId);
@@ -618,8 +782,9 @@ export class MapShare {
             this.abort?.abort();
             this.fetching = '';
             this.currentFile = '';
+            this.dropPatches();
             if (this.view.url) URL.revokeObjectURL(this.view.url);
-            this.set({ show: false, url: null, title: '', live: false, loading: null, error: '' });
+            this.set({ show: false, url: null, title: '', live: false, loading: null, error: '', patches: [] });
             return;
         }
 
@@ -657,7 +822,10 @@ export class MapShare {
             if (this.view.url) URL.revokeObjectURL(this.view.url);
             this.currentFile = file.id;
             this.fetching = '';
-            this.set({ show: true, url: URL.createObjectURL(blob), w, h, title, live, loading: null, error: '' });
+            /* A new picture: the pieces over the old one go with it. */
+            this.dropPatches();
+            this.set({ show: true, url: URL.createObjectURL(blob), w, h, title, live, loading: null, error: '', patches: [] });
+            void this.applyPatches();
         } catch (e) {
             if (abort.signal.aborted) return;
             this.fetching = '';
@@ -672,6 +840,70 @@ export class MapShare {
                 this.retry = null;
                 if (this.currentFile !== file.id) void this.fetch(title, live, file, w, h);
             }, 8000);
+        }
+    }
+
+    /** Player: the pieces over a picture, in full. Kept until that picture is
+        the one on screen — it may still be on its way. */
+    onPatches(body: Extract<Body, { k: 'mapp' }>): void {
+        if (this.host || body.rev < this.patchRev) return;
+        this.patchRev = body.rev;
+        this.wanted = body;
+        void this.applyPatches();
+    }
+
+    private dropPatches(): void {
+        for (const url of this.patchUrls.values()) URL.revokeObjectURL(url);
+        this.patchUrls.clear();
+        if (this.patchRetry !== null) { clearTimeout(this.patchRetry); this.patchRetry = null; }
+    }
+
+    /** Fetches the pieces in order and shows them as far as they have come:
+        a later piece never shows before an earlier one it may overlap. */
+    private async applyPatches(): Promise<void> {
+        if (this.patching) return;
+        const files = this.files();
+        if (!files) return;
+        this.patching = true;
+        try {
+            for (;;) {
+                const body = this.wanted;
+                const base = this.currentFile;
+                if (!body || body.base !== base || !this.view.url) return;
+                const shown: PatchView[] = [];
+                let missingOne = false;
+                for (const p of body.patches) {
+                    if (p.x + p.w > this.view.w || p.y + p.h > this.view.h) continue;
+                    let url = this.patchUrls.get(p.file.id);
+                    if (!url) {
+                        try {
+                            const blob = await files.download(p.file);
+                            if (this.currentFile !== base) break;
+                            url = URL.createObjectURL(blob);
+                            this.patchUrls.set(p.file.id, url);
+                        } catch (e) {
+                            if (e instanceof MissingFileError) this.onMissing?.(p.file.id);
+                            missingOne = true;
+                            break;
+                        }
+                    }
+                    shown.push({ url, x: p.x, y: p.y, w: p.w, h: p.h });
+                    if (this.currentFile === base) this.set({ patches: [...shown] });
+                }
+                if (this.currentFile === base) {
+                    /* Pieces no longer listed (the list only grows, but a lost
+                       one comes back under a new id). */
+                    const keep = new Set(body.patches.map((p) => p.file.id));
+                    for (const [id, url] of this.patchUrls) if (!keep.has(id)) { URL.revokeObjectURL(url); this.patchUrls.delete(id); }
+                }
+                if (missingOne && this.patchRetry === null) {
+                    this.patchRetry = window.setTimeout(() => { this.patchRetry = null; void this.applyPatches(); }, 8000);
+                }
+                /* A newer list arrived while these were fetched: go again. */
+                if (this.wanted === body && this.currentFile === base) return;
+            }
+        } finally {
+            this.patching = false;
         }
     }
 

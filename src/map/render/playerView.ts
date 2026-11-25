@@ -1,6 +1,6 @@
 import { fogLook, fogOf } from '../fog';
-import { exportSize, renderMapPng } from './exportPng';
-import type { ImageLoader } from './exportPng';
+import { canvasBlob, drawMap, exportSize } from './exportPng';
+import type { DrawnMap, ImageLoader } from './exportPng';
 import type { MapDoc } from '../types';
 import { isHidden } from '../../lib/tableLink';
 import type { MapObjectInfo, PlayerHide } from '../../lib/tableLink';
@@ -113,17 +113,88 @@ export interface PlayerView {
     height: number;
 }
 
+/** How the players' picture is encoded, whole or in pieces. */
+export const PLAYER_TYPE = 'image/webp';
+export const PLAYER_QUALITY = 0.95;
+
+/** The players' picture, drawn and not yet encoded. */
+export async function drawPlayerView(doc: MapDoc, load: ImageLoader, hide: PlayerHide | null = null): Promise<DrawnMap> {
+    return drawMap(playerDoc(doc, hide), { pxPerCell: playerPxPerCell(doc), grid: doc.grid.show, tokens: true, fog: true }, load);
+}
+
 export async function renderPlayerView(doc: MapDoc, load: ImageLoader, hide: PlayerHide | null = null): Promise<PlayerView> {
-    const shown = playerDoc(doc, hide);
-    const res = await renderMapPng(shown, {
-        pxPerCell: playerPxPerCell(doc),
-        grid: doc.grid.show,
-        tokens: true,
-        fog: true,
-        type: 'image/webp',
-        quality: 0.95,
-    }, load);
-    return { blob: res.blob, width: res.width, height: res.height };
+    const res = await drawPlayerView(doc, load, hide);
+    const blob = await canvasBlob(res.canvas, PLAYER_TYPE, PLAYER_QUALITY);
+    return { blob, width: res.width, height: res.height };
+}
+
+/* ------------------------------------------------------------ pieces */
+
+/** The side of the squares two pictures are compared in. A multiple of 16,
+    so a piece lines up with the picture's own compression blocks. */
+export const PATCH_TILE = 256;
+
+export interface PixelBox { x: number; y: number; w: number; h: number }
+
+/** Where `next` differs from `prev`, pixel for pixel, as rectangles of whole
+    squares: each row's runs of changed squares, joined with the run below
+    when they span the same columns. Same-sized canvases only. */
+export function changedRects(prev: HTMLCanvasElement, next: HTMLCanvasElement, tile = PATCH_TILE): PixelBox[] {
+    const W = next.width, H = next.height;
+    const a = prev.getContext('2d', { willReadFrequently: true })!;
+    const b = next.getContext('2d', { willReadFrequently: true })!;
+    const cols = Math.ceil(W / tile), rows = Math.ceil(H / tile);
+    const runs: PixelBox[][] = [];
+    for (let ty = 0; ty < rows; ty++) {
+        const row: PixelBox[] = [];
+        let open: PixelBox | null = null;
+        for (let tx = 0; tx < cols; tx++) {
+            const x = tx * tile, y = ty * tile, w = Math.min(tile, W - x), h = Math.min(tile, H - y);
+            const pa = new Uint32Array(a.getImageData(x, y, w, h).data.buffer);
+            const pb = new Uint32Array(b.getImageData(x, y, w, h).data.buffer);
+            let changed = false;
+            for (let i = 0; i < pa.length; i++) if (pa[i] !== pb[i]) { changed = true; break; }
+            if (changed) {
+                if (open) open.w += w;
+                else { open = { x, y, w, h }; row.push(open); }
+            } else open = null;
+        }
+        runs.push(row);
+    }
+    /* Down the rows: a run continues the one above with the same span. */
+    const out: PixelBox[] = [];
+    let above: PixelBox[] = [];
+    for (const row of runs) {
+        const next: PixelBox[] = [];
+        for (const r of row) {
+            const up = above.find((u) => u.x === r.x && u.w === r.w && u.y + u.h === r.y);
+            if (up) { up.h += r.h; next.push(up); } else { out.push(r); next.push(r); }
+        }
+        above = next;
+    }
+    return out;
+}
+
+/** One rectangle of a canvas, as its own picture. Copied 1:1, so the piece
+    is exactly those pixels. */
+export function cutOut(src: HTMLCanvasElement, r: PixelBox): Promise<Blob> {
+    const c = document.createElement('canvas');
+    c.width = r.w;
+    c.height = r.h;
+    c.getContext('2d')!.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    return canvasBlob(c, PLAYER_TYPE, PLAYER_QUALITY);
+}
+
+/** A small copy of a picture, for the GM's "last sent" preview. */
+export function thumbnail(src: HTMLCanvasElement, width = 720): Promise<Blob> {
+    const k = Math.min(1, width / src.width);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(src.width * k));
+    c.height = Math.max(1, Math.round(src.height * k));
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+    return canvasBlob(c, 'image/jpeg', 0.85);
 }
 
 /* ------------------------------------------------------------ the guard */

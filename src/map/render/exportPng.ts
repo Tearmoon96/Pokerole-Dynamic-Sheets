@@ -10,7 +10,8 @@ import { typeColors, TYPE_ICONS } from '../../lib/themeTables';
 import { CELL } from './patterns';
 import { fogImage } from './fog';
 import { drawSketch } from '../sketch';
-import { buildGeometry, drawGrid, drawTerrain } from './terrain';
+import { buildGeometry, drawGrid, drawTerrain, geometryKey } from './terrain';
+import type { TerrainGeometry } from './terrain';
 import { loadPicture } from '../picture';
 import { depthOrder, drawPlaced, spriteBox } from '../world/placed';
 import { drawRoom } from '../world/room';
@@ -44,7 +45,14 @@ export interface ExportOptions {
     /** The image format; PNG unless asked. */
     type?: 'image/png' | 'image/webp' | 'image/jpeg';
     quality?: number;
+    /** Only this rectangle of the picture, in its pixels. Everything is drawn
+        in world coordinates under one transform — the soft edges' masks, the
+        paper and the fog included — so a rectangle comes out pixel for pixel
+        as the same spot of the whole picture (tableLive's patches). */
+    region?: PixelRect;
 }
+
+export interface PixelRect { x: number; y: number; w: number; h: number }
 
 export interface LoadedImage {
     img: CanvasImageSource;
@@ -498,10 +506,51 @@ export interface ExportResult {
     missing: number;
 }
 
+export interface DrawnMap {
+    canvas: HTMLCanvasElement;
+    /** The whole picture's size, whatever region was drawn. */
+    width: number;
+    height: number;
+    missing: number;
+}
+
+/* The terrain's geometry is the slow part to build and depends only on the
+   ground (geometryKey): the live link draws the same map again and again, as
+   the editor does, so the last few are kept. */
+const geometries: { key: string; geo: TerrainGeometry }[] = [];
+function geometryOf(doc: MapDoc, style: MapStyle): TerrainGeometry {
+    const key = geometryKey(doc, style);
+    const hit = geometries.find((g) => g.key === key);
+    if (hit) return hit.geo;
+    const geo = buildGeometry(doc, style);
+    geometries.unshift({ key, geo });
+    geometries.length = Math.min(geometries.length, 3);
+    return geo;
+}
+
+/** Encodes a canvas. */
+export function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
+    return new Promise<Blob>((resolve, reject) => {
+        try {
+            canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('The browser could not encode the image.'))), type, quality);
+        } catch (e) {
+            reject(e);
+        }
+    });
+}
+
 export async function renderMapPng(doc: MapDoc, opts: ExportOptions, load: ImageLoader): Promise<ExportResult> {
+    const drawn = await drawMap(doc, opts, load);
+    const blob = await canvasBlob(drawn.canvas, opts.type ?? 'image/png', opts.quality);
+    return { blob, width: drawn.width, height: drawn.height, missing: drawn.missing };
+}
+
+/** The map drawn onto a fresh canvas: the whole picture, or `opts.region` of it. */
+export async function drawMap(doc: MapDoc, opts: ExportOptions, load: ImageLoader): Promise<DrawnMap> {
     const style = styleOf(doc.styleId);
     const { w, h, ok } = exportSize(doc, opts.pxPerCell);
     if (!ok) throw new Error('That is too big for one image — choose fewer pixels per cell.');
+    const r = opts.region ?? { x: 0, y: 0, w, h };
     const k = opts.pxPerCell / CELL;
     const m = Math.ceil(style.frame.width * k);
 
@@ -517,8 +566,8 @@ export async function renderMapPng(doc: MapDoc, opts: ExportOptions, load: Image
     const textureSource: TextureSource = (_s, slug) => textures.get(slug) ?? null;
 
     const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
+    canvas.width = r.w;
+    canvas.height = r.h;
     /* `willReadFrequently` puts the canvas in memory rather than on the GPU.
        A GPU canvas draws the landmarks' icon glyphs, at this size and under
        this transform, with a hairline along the edges of each glyph's box —
@@ -526,11 +575,11 @@ export async function renderMapPng(doc: MapDoc, opts: ExportOptions, load: Image
        is read back off the canvas anyway, so nothing is lost. */
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     ctx.fillStyle = style.backdrop;
-    ctx.fillRect(0, 0, w, h);
-    ctx.setTransform(k, 0, 0, k, m, m);
+    ctx.fillRect(0, 0, r.w, r.h);
+    ctx.setTransform(k, 0, 0, k, m - r.x, m - r.y);
 
     const picture = doc.picture ? await loadPicture(doc.picture.id) : null;
-    drawTerrain(ctx, buildGeometry(doc, style), doc, style, textureSource, picture);
+    drawTerrain(ctx, geometryOf(doc, style), doc, style, textureSource, picture);
     if (opts.grid) {
         drawGrid(ctx, { ...doc, grid: { ...doc.grid, show: true, opacity: doc.grid.opacity || 0.5 } }, style, k,
             { x0: 0, y0: 0, x1: doc.cols, y1: doc.rows });
@@ -578,14 +627,5 @@ export async function renderMapPng(doc: MapDoc, opts: ExportOptions, load: Image
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(fog, 0, 0, doc.cols * CELL, doc.rows * CELL);
     }
-
-    const blob = await new Promise<Blob>((resolve, reject) => {
-        try {
-            canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('The browser could not encode the image.'))),
-                opts.type ?? 'image/png', opts.quality);
-        } catch (e) {
-            reject(e);
-        }
-    });
-    return { blob, width: w, height: h, missing };
+    return { canvas, width: w, height: h, missing };
 }

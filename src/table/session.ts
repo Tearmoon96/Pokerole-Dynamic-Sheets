@@ -1232,6 +1232,10 @@ export class TableSession {
                 this.map.onMap(body);
                 break;
 
+            case 'mapp':
+                this.map.onPatches(body);
+                break;
+
             case 'turns':
                 this.combat.onTurns(body.turns);
                 break;

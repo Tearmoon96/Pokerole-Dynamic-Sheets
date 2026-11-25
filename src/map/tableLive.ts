@@ -1,8 +1,12 @@
 import { sameButNotes } from './notes';
 import { HOST_BEAT_MS, HOST_LOST_MS, openLink, parseLink } from '../lib/tableLink';
-import type { LinkMessage, PlayerHide } from '../lib/tableLink';
+import { MAX_LINK_PATCHES, MAX_PICTURE_PATCHES } from '../lib/tableLink';
+import type { LinkMessage, LinkPatch, PlayerHide } from '../lib/tableLink';
 import { exportLoader } from './render/exportImages';
-import { fogSnapshot, mapObjects, renderPlayerView, revealStats } from './render/playerView';
+import { canvasBlob } from './render/exportPng';
+import {
+    PLAYER_QUALITY, PLAYER_TYPE, changedRects, cutOut, drawPlayerView, fogSnapshot, mapObjects, revealStats, thumbnail,
+} from './render/playerView';
 import type { FogSnapshot, RevealStats } from './render/playerView';
 import type { MapStore } from './store';
 import type { MapDoc } from './types';
@@ -36,6 +40,16 @@ import type { MapDoc } from './types';
    And the picture itself is the players' view (render/playerView.ts): fog
    always on and sealed, hidden objects not drawn, no map data sent.
 
+   Only what changed travels (2026-11-25, the owner's report: a few pen marks
+   took 10-17 s to reach players, the whole 28 MP picture going out each
+   time). Each update draws the players' whole picture again — about 0.7 s,
+   the terrain's geometry being kept between draws — and compares it with
+   the one they have, square by square (PATCH_TILE). The changed squares go
+   out as pieces cut from the new picture, which players lay over theirs, so
+   what they see is pixel for pixel the new picture. Whole again when the
+   picture is new to the table, when most of it changed, or after
+   MAX_PICTURE_PATCHES pieces.
+
    The table's GM can keep landmarks, tokens and labels off that picture. The
    choice lives at the table and arrives here in its beat; when it changes,
    the picture players ALREADY have is drawn again without them — never the
@@ -51,6 +65,8 @@ const REVEAL_HOLD_KEY = 'pokerole_map_table_reveal_hold';
 const ACK_TIMEOUT_MS = 180_000;
 const THRESHOLD_KEY = 'pokerole_map_table_threshold';
 export const DEFAULT_THRESHOLD = 0.15;
+/** Changed more than this share of the picture: send it whole instead. */
+const MAX_PATCH_SHARE = 0.45;
 
 export type LiveMode = 'off' | 'live' | 'paused' | 'held';
 
@@ -147,6 +163,12 @@ export class TableLiveLink {
     private seq = 0;
     private acks = new Map<number, (m: Extract<LinkMessage, { t: 'ack' }>) => void>();
     private sending = false;
+    /** The picture players have now, pixel for pixel (live only): what the
+        next update is compared with. Its name at the table, and how many
+        pieces lie over it there. */
+    private canvas: HTMLCanvasElement | null = null;
+    private gen = '';
+    private pieces = 0;
     /** Sync was pressed while a picture was still on its way. */
     private syncAfter = false;
     private loader = exportLoader(null);
@@ -239,6 +261,7 @@ export class TableLiveLink {
     /** Live ends, with a reason the bar shows. */
     private end(why: string): void {
         this.clearHold();
+        this.forgetPicture();
         this.landed = false;
         this.published = null;
         this.publishedDoc = null;
@@ -324,6 +347,25 @@ export class TableLiveLink {
         await this.send(doc, true);
     }
 
+    private forgetPicture(): void {
+        this.canvas = null;
+        this.gen = '';
+        this.pieces = 0;
+    }
+
+    /** The pieces players need to go from the picture they have to `next`:
+        [] when nothing they can see changed, null when it should go whole. */
+    private async piecesFor(next: HTMLCanvasElement): Promise<LinkPatch[] | null> {
+        const prev = this.canvas;
+        if (!prev || !this.gen || !this.landed || prev.width !== next.width || prev.height !== next.height) return null;
+        const rects = changedRects(prev, next);
+        if (!rects.length) return [];
+        const area = rects.reduce((n, r) => n + r.w * r.h, 0);
+        if (rects.length > MAX_LINK_PATCHES || area > MAX_PATCH_SHARE * next.width * next.height) return null;
+        if (this.pieces + rects.length > MAX_PICTURE_PATCHES) return null;
+        return Promise.all(rects.map(async (r) => ({ ...r, image: await cutOut(next, r) })));
+    }
+
     private async send(doc: MapDoc, live: boolean, scene: { show?: boolean; replaces?: string } = {}): Promise<boolean> {
         if (!this.state.connected) {
             this.set({ error: 'No rolling table is open in this browser.' });
@@ -332,26 +374,56 @@ export class TableLiveLink {
         this.sending = true;
         this.set({ busy: true, error: '' });
         try {
-            const view = await renderPlayerView(doc, this.loader, this.hides[doc.id] ?? null);
-            const seq = ++this.seq;
-            const ack = new Promise<Extract<LinkMessage, { t: 'ack' }>>((resolve) => {
-                this.acks.set(seq, resolve);
-                window.setTimeout(() => {
-                    if (this.acks.delete(seq)) resolve({ t: 'ack', seq, ok: false, error: 'The table did not answer.' });
-                }, ACK_TIMEOUT_MS);
-            });
-            this.post({
-                t: 'image', seq, mapId: doc.id, title: doc.name || 'Map', live,
-                image: view.blob, w: view.width, h: view.height, objects: mapObjects(doc),
-                ...(scene.show ? { show: true } : {}), ...(scene.replaces ? { replaces: scene.replaces } : {}),
-            });
-            const reply = await ack;
-            if (!reply.ok) {
+            const view = await drawPlayerView(doc, this.loader, this.hides[doc.id] ?? null);
+            const objects = mapObjects(doc);
+            let pieces = live && !scene.show && !scene.replaces ? await this.piecesFor(view.canvas) : null;
+            let gen = this.gen;
+            let preview: Blob | null = null;
+            if (pieces && !pieces.length) {
+                /* Nothing players can see changed: there is nothing to send. */
+                preview = await thumbnail(view.canvas);
+            }
+            /* Pieces first; if the table cannot lay them (it was reloaded, it
+               lost the picture), the whole picture straight after. */
+            while (!preview) {
+                const seq = ++this.seq;
+                const ack = new Promise<Extract<LinkMessage, { t: 'ack' }>>((resolve) => {
+                    this.acks.set(seq, resolve);
+                    window.setTimeout(() => {
+                        if (this.acks.delete(seq)) resolve({ t: 'ack', seq, ok: false, error: 'The table did not answer.' });
+                    }, ACK_TIMEOUT_MS);
+                });
+                let blob: Blob | null = null;
+                if (pieces) {
+                    this.post({ t: 'patch', seq, mapId: doc.id, base: this.gen, patches: pieces, objects });
+                } else {
+                    blob = await canvasBlob(view.canvas, PLAYER_TYPE, PLAYER_QUALITY);
+                    gen = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+                    this.post({
+                        t: 'image', seq, mapId: doc.id, title: doc.name || 'Map', live, gen,
+                        image: blob, w: view.width, h: view.height, objects,
+                        ...(scene.show ? { show: true } : {}), ...(scene.replaces ? { replaces: scene.replaces } : {}),
+                    });
+                }
+                const reply = await ack;
+                if (reply.ok) {
+                    preview = blob ?? await thumbnail(view.canvas);
+                    break;
+                }
+                this.forgetPicture();
+                if (pieces) { pieces = null; continue; }
                 this.set({ busy: false, error: reply.error || 'The table could not take the map.' });
                 if (this.state.mode === 'live') {
                     this.set({ mode: 'paused', why: 'The last update did not reach the table, so live is paused.' });
                 }
                 return false;
+            }
+            if (live) {
+                this.canvas = view.canvas;
+                this.pieces = pieces ? this.pieces + pieces.length : 0;
+                this.gen = gen;
+            } else {
+                this.forgetPicture();
             }
             if (this.state.lastUrl) URL.revokeObjectURL(this.state.lastUrl);
             if (live) {
@@ -360,11 +432,12 @@ export class TableLiveLink {
                 this.landed = true;
             }
             this.set({
-                busy: false, lastUrl: URL.createObjectURL(view.blob), lastAt: Date.now(),
+                busy: false, lastUrl: URL.createObjectURL(preview), lastAt: Date.now(),
                 pending: this.state.mode === 'live' && this.scene() !== this.publishedDoc,
             });
             return true;
         } catch (e) {
+            this.forgetPicture();
             this.set({ busy: false, error: 'Could not draw the map: ' + (e instanceof Error ? e.message : 'unknown error') });
             if (this.state.mode === 'live') this.set({ mode: 'paused', why: 'Drawing the map failed, so live is paused.' });
             return false;
@@ -395,6 +468,7 @@ export class TableLiveLink {
     async goLive(scene: { show?: boolean; replaces?: string } = {}): Promise<void> {
         const doc = this.store.doc;
         this.clearHold();
+        this.forgetPicture();
         this.landed = false;
         this.published = null;
         this.publishedDoc = null;
@@ -475,6 +549,7 @@ export class TableLiveLink {
         if (this.state.mode === 'off') return;
         const mapId = this.state.mapId;
         this.clearHold();
+        this.forgetPicture();
         this.landed = false;
         this.published = null;
         this.publishedDoc = null;

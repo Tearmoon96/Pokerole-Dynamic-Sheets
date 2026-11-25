@@ -140,16 +140,35 @@ export function MapStage() {
                 onDoubleClick={fit}
             >
                 {map.url && view && (
-                    <img
-                        className="map-stage-img"
-                        src={map.url}
-                        alt={map.title || 'The shared map'}
-                        draggable={false}
+                    /* The picture and, over it, the pieces of later versions
+                       (mapShare.ts): one layer, zoomed and moved as one. */
+                    <div
+                        className="map-stage-pic"
                         style={{
                             width: map.w, height: map.h,
                             transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`,
                         }}
-                    />
+                    >
+                        <img
+                            className="map-stage-img"
+                            src={map.url}
+                            alt={map.title || 'The shared map'}
+                            draggable={false}
+                            style={{ width: map.w, height: map.h }}
+                        />
+                        {map.patches.map((p) => (
+                            <img
+                                key={p.url}
+                                className="map-stage-patch"
+                                src={p.url}
+                                alt=""
+                                draggable={false}
+                                data-x={p.x}
+                                data-y={p.y}
+                                style={{ left: p.x, top: p.y, width: p.w, height: p.h }}
+                            />
+                        ))}
+                    </div>
                 )}
                 {!map.url && (
                     <p className="map-stage-empty">

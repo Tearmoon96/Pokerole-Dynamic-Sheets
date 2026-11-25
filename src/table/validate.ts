@@ -18,7 +18,7 @@ import type { CharKey } from './slim';
 import { parseMegaRules } from '../lib/megaRules';
 import { parseMods } from '../lib/combatMods';
 import type {
-    Body, ChannelId, ChannelState, Fade, Inner, RollExtras, TrackLoad, WireFile, WireMapImage, WireMember, WireRoll,
+    Body, ChannelId, ChannelState, Fade, Inner, RollExtras, TrackLoad, WireFile, WireMapImage, WireMapPatch, WireMember, WireRoll,
     WireTrack, WireTurnEntry, WireTurns,
 } from './protocol';
 
@@ -276,6 +276,18 @@ function parseMapImage(raw: unknown): WireMapImage | null {
     return { file, w, h };
 }
 
+function parseMapPatch(raw: unknown): WireMapPatch | null {
+    if (!isRecord(raw) || !exactly(raw, ['file', 'x', 'y', 'w', 'h'])) return null;
+    const file = parseFile(raw.file);
+    const x = int(raw.x, 0, LIMITS.MAX_MAP_SIDE - 1);
+    const y = int(raw.y, 0, LIMITS.MAX_MAP_SIDE - 1);
+    const w = int(raw.w, 1, LIMITS.MAX_MAP_SIDE);
+    const h = int(raw.h, 1, LIMITS.MAX_MAP_SIDE);
+    if (!file || x === null || y === null || w === null || h === null || !file.mime.startsWith('image/')) return null;
+    if (x + w > LIMITS.MAX_MAP_SIDE || y + h > LIMITS.MAX_MAP_SIDE) return null;
+    return { file, x, y, w, h };
+}
+
 function parseTurnEntry(raw: unknown): WireTurnEntry | null {
     if (!isRecord(raw) || !exactly(raw, ['id', 'name', 'img', 'own', 'ck', 'done', 'out', 'acted', 'eva', 'clash', 'used'])) return null;
     const id = idText(raw.id);
@@ -527,6 +539,15 @@ export function parseBody(raw: unknown): Body | null {
                the wire at all — a hidden map is not sent and then masked. */
             if (raw.show !== (image !== null)) return null;
             return { k: 'map', rev, show: raw.show, title, live: raw.live, image };
+        }
+        case 'mapp': {
+            if (!exactly(raw, ['k', 'rev', 'base', 'patches'])) return null;
+            const rev = int(raw.rev, 0, Number.MAX_SAFE_INTEGER);
+            if (rev === null || typeof raw.base !== 'string' || !/^[a-f0-9]{32}$/.test(raw.base)) return null;
+            if (!Array.isArray(raw.patches) || raw.patches.length > LIMITS.MAX_MAP_PATCHES) return null;
+            const patches = raw.patches.map(parseMapPatch);
+            if (patches.some((x) => x === null)) return null;
+            return { k: 'mapp', rev, base: raw.base, patches: patches as WireMapPatch[] };
         }
         case 'turns': {
             if (!exactly(raw, ['k', 'rev', 'turns'])) return null;

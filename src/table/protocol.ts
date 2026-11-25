@@ -154,6 +154,17 @@ export interface WireMapImage {
     h: number;
 }
 
+/** A piece of the map on show, laid over its picture at (x, y): what changed
+    since the picture was sent, cut out of the GM's new picture pixel for
+    pixel. Pieces stack in order. */
+export interface WireMapPatch {
+    file: WireFile;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+}
+
 /** One combatant on the turn strip. Players see who and in what order, and
     whose turn it is; the counts ride only on the entries that are a player's
     own character, which is the one thing about the fight they track. */
@@ -236,6 +247,11 @@ export type Body =
     }
     /** Host only. The shared map, or that there is none on show. */
     | { k: 'map'; rev: number; show: boolean; title: string; live: boolean; image: WireMapImage | null }
+    /** Host only. The pieces laid over the map on show, whose picture is the
+        file `base`: all of them, in order, every time — one that arrives is
+        the whole story, for a latecomer too. A page from before pieces
+        ignores this and sees the picture as last sent whole. */
+    | { k: 'mapp'; rev: number; base: string; patches: WireMapPatch[] }
     /** Host only. The turn strip, or null when no fight is on the table. */
     | { k: 'turns'; rev: number; turns: WireTurns | null }
     /** Host only. The Mega-Evolution rules the GM set (src/lib/megaRules.ts):
@@ -362,6 +378,8 @@ export const LIMITS = {
     MAX_FADE_MS: 10_000,
     /** The largest map image side, in pixels. */
     MAX_MAP_SIDE: 8192,
+    /** Pieces over one picture before the GM's page sends it whole again. */
+    MAX_MAP_PATCHES: 48,
     /** Combatants on the turn strip. */
     MAX_TURNS: 60,
     MAX_ROUND: 999,

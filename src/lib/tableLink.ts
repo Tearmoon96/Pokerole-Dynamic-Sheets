@@ -40,6 +40,15 @@ export interface MapObjectInfo {
 export const MAX_MAP_OBJECTS = 600;
 const MAX_HIDE_MAPS = 24;
 
+/** One piece of a live map's picture, at (x, y) in its pixels. */
+export interface LinkPatch { x: number; y: number; w: number; h: number; image: Blob }
+
+/** Pieces in one update, most. */
+export const MAX_LINK_PATCHES = 24;
+/** Pieces over one picture before it goes whole again. Matches the table's
+    LIMITS.MAX_MAP_PATCHES (protocol.ts), which players hold it to. */
+export const MAX_PICTURE_PATCHES = 48;
+
 export type LinkMessage =
     /** Table → Map Maker: a hosted table is open. The table holds several
         maps and shows at most one: `live` names the Map Maker maps it is
@@ -60,7 +69,14 @@ export type LinkMessage =
         /** The scene it takes over from, taken off the table once this one
             is on show (its hide choices are kept, for when it comes back). */
         replaces?: string;
+        /** The Map Maker's name for this picture: pieces of later versions
+            say which picture they go over. */
+        gen?: string;
     }
+    /** Map Maker → table: what changed on a live map, as pieces cut out of
+        its new picture, to lay over the picture `base` (an image's `gen`)
+        and the pieces before them. */
+    | { t: 'patch'; seq: number; mapId: string; base: string; patches: LinkPatch[]; objects: MapObjectInfo[] }
     /** Map Maker → table: put a map the table already holds on show. */
     | { t: 'show'; mapId: string }
     /** Map Maker → table: the map stops following. */
@@ -101,10 +117,29 @@ export function parseLink(raw: unknown): LinkMessage | null {
             if (raw.show !== undefined && typeof raw.show !== 'boolean') return null;
             const replaces = raw.replaces === undefined ? undefined : str(raw.replaces, 80);
             if (replaces === null) return null;
+            const gen = raw.gen === undefined ? undefined : str(raw.gen, 40);
+            if (gen === null) return null;
             const out: LinkMessage = { t: 'image', seq: raw.seq, mapId, title, live: raw.live, image: raw.image, w: raw.w, h: raw.h, objects };
             if (raw.show) out.show = true;
             if (replaces && replaces !== mapId) out.replaces = replaces;
+            if (gen) out.gen = gen;
             return out;
+        }
+        case 'patch': {
+            const mapId = str(raw.mapId, 80), base = str(raw.base, 40);
+            if (mapId === null || base === null || typeof raw.seq !== 'number') return null;
+            if (!Array.isArray(raw.patches) || !raw.patches.length || raw.patches.length > MAX_LINK_PATCHES) return null;
+            const patches: LinkPatch[] = [];
+            for (const p of raw.patches as unknown[]) {
+                if (!isRecord(p) || !(p.image instanceof Blob)) return null;
+                const n = [p.x, p.y, p.w, p.h];
+                if (!n.every((v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 8192)) return null;
+                if ((p.w as number) < 1 || (p.h as number) < 1) return null;
+                patches.push({ x: p.x as number, y: p.y as number, w: p.w as number, h: p.h as number, image: p.image });
+            }
+            const objects = raw.objects === undefined ? [] : parseObjects(raw.objects);
+            if (!objects) return null;
+            return { t: 'patch', seq: raw.seq, mapId, base, patches, objects };
         }
         case 'show': {
             const mapId = str(raw.mapId, 80);

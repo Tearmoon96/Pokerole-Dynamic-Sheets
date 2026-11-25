@@ -469,6 +469,17 @@ labels off the players' picture, one by one or a whole kind, from the table's
 map list: the choice rides the table's beat to the Map Maker, which draws the
 picture players already have again without them — never the map as it is now,
 which may hold edits not yet synced.
+A live update sends only **what changed**: the Map Maker draws the players'
+whole picture again (the terrain's geometry is kept between draws, so this
+takes well under a second), compares it with the picture players have in
+256 px squares, and sends the changed squares as pieces cut out of it. The
+table uploads each piece as a file and announces the whole list over the
+picture (`mapp`); players lay the pieces over their copy in order, so they see
+the new picture pixel for pixel without downloading it again. The picture goes
+whole when it is new to the table, when most of it changed, or after 48
+pieces; a table that cannot lay the pieces (reloaded, or it lost the picture)
+answers no, and the Map Maker sends the picture whole at once. Only pixels
+travel either way.
 
 **The music** ([`src/table/music/`](src/table/music/)) is never streamed. Every
 browser holds its own copy of each track — a file reaches the relay and the
@@ -487,7 +498,12 @@ and "`pos` seconds in at table-clock time `ref`". The table clock is the relay's
 socket, and the relay answers the sender alone. Each browser steers its own
 player to where the clock says the deck should be — jumping when far out,
 playing up to 5% faster or slower when a little out, and learning how late its
-player starts so a jump lands on time. Starts are scheduled 1.2 s ahead, and a
+player starts so a jump lands on time. A YouTube player told to start is left to
+load (a few seconds, longer each try) rather than told again, which would
+restart its download — on a slow link it never got going — and one that
+still cannot catch up after three jumps plays where it is, a few seconds
+late, rather than stutter. A YouTube video's length is learnt only from the
+player once it really holds that video. Starts are scheduled 1.2 s ahead, and a
 **ready check** holds a start until every player has the track and has enabled
 sound, or until the GM starts anyway. The media clock already counts the
 output's own delay, so Bluetooth headphones need no setting of their own. A

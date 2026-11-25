@@ -156,11 +156,18 @@
 }
 .map-stage-view:active { cursor: grabbing; }
 
-.map-stage-img {
+.map-stage-pic {
     position: absolute;
     left: 0;
     top: 0;
     transform-origin: 0 0;
+}
+
+.map-stage-img,
+.map-stage-patch {
+    position: absolute;
+    left: 0;
+    top: 0;
     max-width: none;
     user-select: none;
     -webkit-user-drag: none;
