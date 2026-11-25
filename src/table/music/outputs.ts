@@ -16,6 +16,8 @@ export interface Output {
     readonly ready: boolean;
     /** Mid-seek: its clock is not to be trusted yet. */
     readonly seeking: boolean;
+    /** Told to play and still fetching its first data (YouTube "unstarted"). */
+    readonly loading: boolean;
     /** Seconds, 0 while unknown. */
     readonly duration: number;
     /** Fine rate control. YouTube has only a few coarse steps. */
@@ -69,6 +71,7 @@ export class FileOutput implements Output {
     get paused(): boolean { return this.el.paused; }
     get ready(): boolean { return this.el.readyState >= 3; }
     get seeking(): boolean { return this.el.seeking; }
+    readonly loading = false;
     get duration(): number { return Number.isFinite(this.el.duration) ? this.el.duration : 0; }
 
     get rateNow(): number { return this.rate; }
@@ -102,6 +105,7 @@ interface YtPlayer {
     getCurrentTime(): number;
     getDuration(): number;
     getPlayerState(): number;
+    getVideoUrl(): string;
     setVolume(v: number): void;
     destroy(): void;
 }
@@ -190,6 +194,9 @@ export class YtOutput implements Output {
     private player: YtPlayer | null = null;
     private playerReady = false;
     private video = '';
+    /** The video the player was made with: a track changed while it was
+        still getting ready is cued once it is. */
+    private madeWith = '';
     private state = -1;
     private wantVolume = 100;
     private loop = false;
@@ -220,6 +227,7 @@ export class YtOutput implements Output {
         void loadYouTube().then((YT) => {
             if (this.player || !this.video) return;
             const slot = this.box.lastElementChild as HTMLElement;
+            this.madeWith = this.video;
             this.player = new YT.Player(slot, {
                 host: 'https://www.youtube-nocookie.com',
                 videoId: this.video,
@@ -230,6 +238,7 @@ export class YtOutput implements Output {
                     onReady: () => {
                         this.playerReady = true;
                         this.player?.setVolume(this.wantVolume);
+                        if (this.video && this.video !== this.madeWith) { this.state = -1; this.player?.cueVideoById(this.video); }
                         this.box.querySelector('iframe')?.setAttribute('tabindex', '-1');
                     },
                     onStateChange: (e: { data: number }) => {
@@ -277,6 +286,21 @@ export class YtOutput implements Output {
         buffering (3). */
     get ready(): boolean { return this.playerReady && this.state !== 3; }
     get seeking(): boolean { return this.state === 3 || performance.now() < this.seekUntil; }
+    /** Unstarted (-1) or cued (5): not playing, and not paused either. */
+    get loading(): boolean { return this.state === -1 || this.state === 5; }
+    /** Cued or playing: what it reports is about the video it holds. Asked
+        of the player itself — one made with a video id is cued without ever
+        sending the event. */
+    get settledInfo(): boolean {
+        if (!this.player || !this.playerReady) return false;
+        try { const s = this.player.getPlayerState(); return s === 1 || s === 5; } catch { return false; }
+    }
+
+    /** The id of the video the player really holds — not the one asked for. */
+    loadedId(): string {
+        if (!this.player || !this.playerReady) return '';
+        try { return parseYouTube(this.player.getVideoUrl() || '') ?? ''; } catch { return ''; }
+    }
 
     get duration(): number {
         return this.player && this.playerReady ? this.player.getDuration() || 0 : 0;

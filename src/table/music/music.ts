@@ -64,6 +64,17 @@ const STAT_MS = 15_000;
 /** Past this, jump; under it, nudge the rate. */
 const SEEK_FILE_S = 0.25;
 const SEEK_YT_S = 0.6;
+/** A YouTube box told to start is given this long to begin before it is
+    told again, longer each time. Telling it again sooner restarts its
+    download from scratch: on a slow link (a VPN) it never got going, and its
+    listener heard nothing while everyone else had the music. */
+const YT_START_WAIT_MS = 6000;
+const YT_START_WAIT_MAX_MS = 20_000;
+/** A YouTube box that jumps this many times in a row and is still out is
+    left to play where it is: a few seconds late beats silence and stutter. */
+const YT_MAX_CHASES = 3;
+/** The furthest ahead a YouTube jump aims, learnt from how late it lands. */
+const YT_MAX_LAG_S = 3;
 /** Close enough: back to normal speed. */
 const IN_SYNC_S = 0.012;
 /** After a jump or a start, the player's clock needs a moment to settle. */
@@ -230,6 +241,25 @@ class Deck {
     /** The last few readings. A player's clock jitters by tens of ms from one
         reading to the next; the median is what is steered by. */
     recent: number[] = [];
+    /** The track and start this deck's steering state belongs to. */
+    key = '';
+    /** YouTube: when it was last told to start, and how many times. */
+    startedAt = 0;
+    startTries = 0;
+    /** YouTube: jumps in a row that did not bring it within reach. */
+    chases = 0;
+    /** YouTube: it could not catch up, so it plays where it is. */
+    settled = false;
+
+    /** A new track or a new start: steering begins afresh. */
+    rekey(key: string): void {
+        if (key === this.key) return;
+        this.key = key;
+        this.startedAt = 0;
+        this.startTries = 0;
+        this.chases = 0;
+        this.settled = false;
+    }
 
     jumped(): void {
         this.afterJump = true;
@@ -590,9 +620,19 @@ export class MusicController {
         }
 
         if (!this.view.unlocked) { deck.stall = true; deck.drift = null; return; }
+        deck.rekey(track.id + '@' + st.ref + '@' + st.pos);
 
         if (out.paused) {
             if (track.kind === 'yt' && !out.ready) { deck.stall = true; return; }
+            /* Told to start and still loading: wait for it rather than tell it
+               again, which would throw away what it has fetched so far. */
+            if (out.loading && deck.startedAt
+                && performance.now() - deck.startedAt < Math.min(YT_START_WAIT_MAX_MS, YT_START_WAIT_MS * deck.startTries)) {
+                deck.stall = true;
+                deck.drift = null;
+                return;
+            }
+            if (track.kind === 'yt') { deck.startedAt = performance.now(); deck.startTries++; }
             out.seek(p.t + deck.lag[track.kind]);
             out.setRate(1);
             out.play().catch((e: unknown) => {
@@ -603,10 +643,14 @@ export class MusicController {
             return;
         }
 
+        deck.startedAt = 0;
+        deck.startTries = 0;
         deck.stall = track.kind === 'yt' && !out.ready && out.seeking;
         if (out.seeking || performance.now() < deck.settleUntil) return;
 
         const d = driftOf(out.time(), p.t, dur, st.loop);
+        /* Gave up chasing: it plays where it is, and nobody is told. */
+        if (deck.settled) { deck.drift = 0; return; }
         /* A reading that triggers a jump is not reported: it describes the
            moment before the fix, and would flash a player amber on the GM's
            list for nothing. */
@@ -616,8 +660,11 @@ export class MusicController {
            starts; aim the next jump that much further ahead. */
         if (deck.afterJump) {
             deck.afterJump = false;
-            if (Math.abs(d) < 0.4) {
-                deck.lag[track.kind] = Math.max(0, Math.min(0.6, deck.lag[track.kind] - d * 0.8));
+            /* A YouTube box on a slow link lands seconds late: it learns that
+               too, so its next jump aims that far ahead. */
+            const reach = out.fineRate ? 0.4 : YT_MAX_LAG_S;
+            if (Math.abs(d) < reach) {
+                deck.lag[track.kind] = Math.max(0, Math.min(out.fineRate ? 0.6 : YT_MAX_LAG_S, deck.lag[track.kind] - d * 0.8));
             }
         }
 
@@ -627,11 +674,17 @@ export class MusicController {
            nudging the rate would take seconds to close it. */
         const justLooped = st.loop && p.t < 1.5 && out.fineRate && Math.abs(d) > IN_SYNC_S * 3;
         if (Math.abs(d) > limit || justLooped) {
+            if (!out.fineRate && ++deck.chases > YT_MAX_CHASES) {
+                deck.settled = true;
+                deck.drift = 0;
+                return;
+            }
             out.seek(p.t + deck.lag[track.kind]);
             out.setRate(1);
             deck.jumped();
             return;
         }
+        deck.chases = 0;
         if (!out.fineRate) return;
 
         deck.recent = [...deck.recent, d].slice(-5);
@@ -1412,9 +1465,16 @@ export class MusicController {
         for (const c of CHANNELS) {
             const id = this.view.decks[c].track;
             const e = this.entries.find((x) => x.id === id);
-            const out = e?.kind === 'yt' ? this.decks[c].yt : this.decks[c].file;
+            const yt = e?.kind === 'yt' ? this.decks[c].yt : null;
+            const out = yt ?? this.decks[c].file;
             const d = out?.duration ?? 0;
-            if (e && !e.dur && d > 0) {
+            /* A YouTube box reports the length of whatever video it holds, and
+               just after a change of track that is still the old one: only a
+               reading of this very video counts. That one may also correct a
+               length learnt wrong before. */
+            if (yt && (yt.loadedId() !== e?.yt || !yt.settledInfo)) continue;
+            const wrong = !!yt && !!e?.dur && Math.abs(e.dur - Math.min(d, LIMITS.MAX_SECONDS)) > 2;
+            if (e && (!e.dur || wrong) && d > 0) {
                 this.entries = this.entries.map((x) => (x.id === e.id ? { ...x, dur: Math.min(d, LIMITS.MAX_SECONDS) } : x));
                 changed = true;
             }
