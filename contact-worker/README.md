@@ -77,6 +77,8 @@ node .verify/contact-e2e.mjs                            # ~75 checks
 node .verify/contact-live-read.mjs <issue> <tab>        # the real API, reads only
 ```
 
+Test on a copy of the folder, or put the real `.dev.vars` back afterwards.
+
 ## Deploying
 
 ```sh

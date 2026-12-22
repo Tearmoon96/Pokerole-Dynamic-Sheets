@@ -22,6 +22,9 @@ That is why the limits below are all about volume and never about content.
 | File part | 1 MiB | Under SQLite's 2 MB row; a file is up to 64 parts. A longer upload is read to its end (an unread body breaks the runtime) but no more than a batch of it is held |
 | Batch | 8 parts | One request carries up to 8 parts either way: the free plan counts requests, not bytes |
 | Files per room | 256 MB | The oldest files go first when a new part would pass it. The GM's page keeps music (128 MB) and maps (96 MB) under it, so this is a last resort |
+| Files on the account | 3.5 GB in all, 768 MB and 8000 parts a day per address | One `StorageLedger` object counts what every room holds (`src/ledger.ts`): a script opening room after room used to be able to fill the 5 GB, and then no table could store anything |
+| New rooms | 100 a day per address | The same, for claims |
+| Requests | 1800 / 600 / 60 a minute per address (all, uploads, claims) | The `[[ratelimits]]` blocks of `wrangler.toml` |
 | Pages | the site and `localhost` | A browser names the page a socket or request comes from, so another website cannot spend this account's allowance through its visitors. A request naming no page (not a browser) is let through: the limits above are what hold it |
 
 The idle alarm is a storage write, so a busy room moves it at most every five
@@ -41,13 +44,15 @@ room also keeps files, in its Durable Object's own SQLite:
 | `PUT` / `GET /room/<addr>/blob/<id>/<part>` | One part: the routes before batches, kept for pages that have not updated |
 | `GET /room/<addr>/blob/<id>` | Which parts of one file exist (older pages) |
 | `DELETE /room/<addr>/blob/<id>` | Needs the upload key |
+| `DELETE /room/<addr>/blobs` | All of the room's files, when its password changes. Needs the upload key |
 
 Every part is sealed with the room key before it is sent, so the store is as
 blind as the socket. A socket frame `\u0001t<n>` is the table's clock: it is
 answered to its sender alone with this object's time and never forwarded.
 
-Neither needs a change to `wrangler.toml`: the class is already SQLite-backed,
-so there is no new migration. Redeploy after pulling these changes.
+The ledger is a second Durable Object class, so `wrangler.toml` has a second
+migration (`v2`). Leave both blocks as they are. Deploy the relay before the
+site: an old page works with the new relay.
 
 ---
 
@@ -103,6 +108,10 @@ to explain it, that is the place to look.
 ---
 
 ## Testing it locally, before anything is deployed
+
+The ledger has a harness of its own, against a relay with small caps and a
+fresh `--persist-to` folder (its header has the command):
+`node .verify/relay-ledger.mjs`.
 
 Two terminals.
 

@@ -15,14 +15,49 @@ compatibility_date = "2025-09-01"
 name = "TABLE_ROOM"
 class_name = "TableRoom"
 
+# One object for the whole relay: how much every room holds, so no script can
+# fill the account's storage a room at a time (src/ledger.ts).
+[[durable_objects.bindings]]
+name = "LEDGER"
+class_name = "StorageLedger"
+
 # SQLite-backed classes are the ones the free plan allows. Do not change this
 # tag or the class name after the first deploy — migrations are append-only.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TableRoom"]
 
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["StorageLedger"]
+
+# Requests a minute from one address, counted by Cloudflare at each location.
+# A second line only: the ledger holds without them, so if a plan refuses the
+# binding these three blocks can go. A group playing from one house shares an
+# address, and a live map is many small files, hence the room in them.
+[[ratelimits]]
+name = "RATE_READ"
+namespace_id = "7101"
+simple = { limit = 1800, period = 60 }
+
+[[ratelimits]]
+name = "RATE_WRITE"
+namespace_id = "7102"
+simple = { limit = 600, period = 60 }
+
+[[ratelimits]]
+name = "RATE_JOIN"
+namespace_id = "7103"
+simple = { limit = 60, period = 60 }
+
+# Errors only. The log of every request would keep room addresses and network
+# addresses for days, and nothing here needs them.
 [observability]
 enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
 
 # The usage counter: numbers only, never a room address or an IP (see
 # `count` in src/index.ts). `npm run stats` reads it back.

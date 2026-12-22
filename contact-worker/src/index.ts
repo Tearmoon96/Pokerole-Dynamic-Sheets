@@ -18,6 +18,9 @@ interface Env {
     GITHUB_CLIENT_ID?: string;
     GITHUB_CLIENT_SECRET?: string;
     REPOSITORY_ID: string;
+    /** Requests a minute per address, counted by Cloudflare across every
+        instance (wrangler.toml). Absent in tests, and on a plan without it. */
+    RATE?: { limit(o: { key: string }): Promise<{ success: boolean }> };
     /** Test seam: a mock GitHub for .verify/contact-e2e.mjs. Set only in
         .dev.vars; the deployed Worker always talks to github.com. */
     GITHUB_OAUTH?: string;
@@ -152,7 +155,9 @@ export default {
         const raw = await readCapped(req);
         if (!allowed) return json({ error: 'origin_not_allowed' }, 403, null);
         if (!configured) return json({ error: 'not_configured', error_description: 'Sign-in is not set up yet' }, 503, allowed);
-        if (tooMany(req.headers.get('CF-Connecting-IP') ?? 'local')) {
+        const ip = req.headers.get('CF-Connecting-IP') ?? 'local';
+        const passed = env.RATE ? await env.RATE.limit({ key: ip }).catch(() => ({ success: true })) : { success: true };
+        if (tooMany(ip) || !passed.success) {
             return json({ error: 'slow_down', error_description: 'Too many sign-in attempts; wait a minute' }, 429, allowed);
         }
         if (raw === null) return json({ error: 'too_large' }, 413, allowed);
@@ -193,6 +198,10 @@ export default {
             client_secret: env.GITHUB_CLIENT_SECRET!,
             grant_type: 'refresh_token',
             refresh_token: refresh,
+            /* The renewed token stays on the one repository. GitHub documents
+               this for the first exchange only; where it is not read it does
+               no harm. */
+            repository_id: env.REPOSITORY_ID,
         });
         return json(pick(r), r.access_token ? 200 : 400, allowed);
     },

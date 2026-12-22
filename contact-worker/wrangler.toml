@@ -20,3 +20,16 @@ REPOSITORY_ID = "1295354789"
 
 [observability]
 enabled = true
+
+# Whole requests are not logged: they would keep an address for every sign-in.
+# Errors still are.
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+# A sign-in is two requests and a renewal one. If a deploy refuses this block,
+# the plan has no rate limiting: take it out, the Worker works without it.
+[[ratelimits]]
+name = "RATE"
+namespace_id = "7201"
+simple = { limit = 30, period = 60 }

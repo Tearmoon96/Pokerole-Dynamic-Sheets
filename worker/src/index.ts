@@ -31,8 +31,26 @@
      this object's time, so every browser at a table can agree on one clock
      without the GM answering N pings. It carries no content at all. */
 
+import { StorageLedger, ipKey } from './ledger';
+import type { LedgerAnswer, LedgerAsk } from './ledger';
+
+export { StorageLedger };
+
 export interface Env {
     TABLE_ROOM: DurableObjectNamespace;
+    /** Who holds how much of the account's storage: one object for all rooms
+        (see ledger.ts). */
+    LEDGER: DurableObjectNamespace;
+    /** Requests a minute from one address: files read, files written, and
+        sockets opened. Optional: without them the ledger still holds. */
+    RATE_READ?: RateLimit;
+    RATE_WRITE?: RateLimit;
+    RATE_JOIN?: RateLimit;
+    /** Local testing only (`wrangler dev --var`): lets a request say which
+        address it comes from, and lowers the ledger's caps. */
+    TEST_IP?: string;
+    CAP_TOTAL?: string;
+    CAP_IP?: string;
     /** The usage counter. Optional: without the binding nothing is counted. */
     STATS?: AnalyticsEngineDataset;
 }
@@ -179,6 +197,23 @@ async function readCapped(req: Request, max: number): Promise<ArrayBuffer | null
     return out.buffer;
 }
 
+/** The header the Worker tells a room the caller's address in. Set here on
+    every request, so whatever a caller put in it is gone. */
+const IP_HEADER = 'x-relay-ip';
+
+/** The caller's address as the limits count it, or '' for a relay running on
+    this machine, where there is nobody to hold back. */
+function callerOf(req: Request, env: Env): string {
+    const ip = (env.TEST_IP && req.headers.get('x-test-ip')) || req.headers.get('CF-Connecting-IP') || '';
+    return ip === '127.0.0.1' || ip === '::1' ? '' : ipKey(ip);
+}
+
+/** Whether this address has asked too often in the last minute. */
+async function tooOften(limit: RateLimit | undefined, ip: string): Promise<boolean> {
+    if (!limit || !ip) return false;
+    try { return !(await limit.limit({ key: ip })).success; } catch { return false; }
+}
+
 export default {
     async fetch(req: Request, env: Env): Promise<Response> {
         const url = new URL(req.url);
@@ -201,10 +236,12 @@ export default {
         }
         const [addr, ...rest] = url.pathname.slice('/room/'.length).split('/');
         if (!ADDR_RE.test(addr)) return text('bad room address', 400);
+        const ip = callerOf(req, env);
 
         /* The socket, as before. */
         if (rest.length === 0) {
             if (req.headers.get('Upgrade') !== 'websocket') return text('expected a websocket upgrade', 426);
+            if (await tooOften(env.RATE_JOIN, ip)) return text('too many connections', 429);
             return env.TABLE_ROOM.get(env.TABLE_ROOM.idFromName(addr)).fetch(req);
         }
 
@@ -224,9 +261,15 @@ export default {
             return text('not found', 404);
         }
         const upload = req.method === 'PUT' || req.method === 'POST';
+        if (await tooOften(req.method === 'GET' ? env.RATE_READ : env.RATE_WRITE, ip)) {
+            await readCapped(req, 0);
+            return text('too many requests', 429);
+        }
         if (!upload) await readCapped(req, 0);
+        const headers = new Headers(req.headers);
+        headers.set(IP_HEADER, ip);
         return env.TABLE_ROOM.get(env.TABLE_ROOM.idFromName(addr)).fetch(
-            new Request(req.url, { method: req.method, headers: req.headers, body: upload ? req.body : null }));
+            new Request(req.url, { method: req.method, headers, body: upload ? req.body : null }));
     },
 };
 
@@ -474,14 +517,18 @@ export class TableRoom implements DurableObject {
         const sat = !!await this.state.storage.get(SAT_KEY);
         if (!claimed || !sat || (expire && now >= Number(expire.v))) {
             /* Nothing worth keeping, or kept long enough: all of it goes. */
+            const held = this.used() > 0;
             await this.state.storage.deleteAll();
+            if (held) await this.ledger({ op: 'forget' });
             return;
         }
         const stats = await this.state.storage.get<RoomStats>(STATS_KEY);
         if (stats) this.count('session', [stats.peak, Math.max(0, Math.round((stats.seen - stats.start) / 60_000))]);
         await this.state.storage.delete(STATS_KEY);
         /* An abandoned table's files go; its claim stays theirs. */
+        const held = this.used() > 0;
         this.sql.exec('DELETE FROM blobs');
+        if (held) await this.ledger({ op: 'forget' });
         this.sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('expire', ?)", String(now + CLAIM_KEEP_MS));
         await this.state.storage.setAlarm(now + CLAIM_KEEP_MS);
     }
@@ -520,6 +567,20 @@ export class TableRoom implements DurableObject {
         }
     }
 
+    /** Asks the ledger, which knows what every room holds. A ledger that does
+        not answer lets the write through: this room's own quota still holds,
+        and a table must not lose its maps to a hiccup elsewhere. */
+    private async ledger(ask: LedgerAsk): Promise<LedgerAnswer> {
+        try {
+            const res = await this.env.LEDGER.get(this.env.LEDGER.idFromName('ledger')).fetch('https://ledger/', {
+                method: 'POST', body: JSON.stringify({ ...ask, room: this.state.id.toString() }),
+            });
+            return await res.json<LedgerAnswer>();
+        } catch {
+            return { ok: true };
+        }
+    }
+
     /** What a read of a room with no file store gets: the same answers an
         empty store gives, without making one. */
     private nothingHere(rest: string[], url: URL): Response {
@@ -553,13 +614,21 @@ export class TableRoom implements DurableObject {
             } catch { /* storage refusing writes: an upload below says so */ }
         }
         if (reading) return this.nothingHere(rest, new URL(req.url));
-        this.schema();
         /* Read before anything can answer — see the note in the Worker. */
         let data: ArrayBuffer | null = null;
         if (req.method === 'PUT' || req.method === 'POST') {
             data = await readCapped(req, MAX_BATCH_BYTES);
             if (data === null) return text('part too large', 413);
         }
+        if (!this.hasStore()) {
+            /* Only a claim makes a file store, and only so many a day from
+               one address: a script claiming made-up rooms, or writing to
+               ones nobody claimed, must not leave tables behind in each. */
+            if (rest[0] !== 'claim' || req.method !== 'POST') return text('upload key required', 403);
+            const may = await this.ledger({ op: 'claim', ip: req.headers.get(IP_HEADER) ?? '' });
+            if (!may.ok) return text('too many new tables today', 429);
+        }
+        this.schema();
         return this.route(req, rest, data);
     }
 
@@ -583,6 +652,14 @@ export class TableRoom implements DurableObject {
         /* Every file in the room and how many parts of each are here: the
            GM's one look at what survived, rather than one look per file. */
         if (rest[0] === 'blobs') {
+            /* A GM moving to a new room (a new password) empties the old. */
+            if (req.method === 'DELETE') {
+                if (!await this.keyMatches(req)) return text('upload key required', 403);
+                const held = this.used() > 0;
+                this.sql.exec('DELETE FROM blobs');
+                if (held) await this.ledger({ op: 'forget' });
+                return text('ok', 200);
+            }
             if (req.method !== 'GET') return text('method not allowed', 405);
             const files: Record<string, number> = {};
             for (const r of this.sql.exec<{ id: string; n: number }>('SELECT id, COUNT(*) AS n FROM blobs GROUP BY id')) {
@@ -659,6 +736,14 @@ export class TableRoom implements DurableObject {
             if (first + parts.length > MAX_PARTS) return text('too many parts', 413);
 
             const total = parts.reduce((n, p) => n + p.byteLength, 0);
+            const replaced = this.sql.exec<{ n: number }>(
+                'SELECT COALESCE(SUM(size), 0) AS n FROM blobs WHERE id = ? AND part >= ? AND part < ?',
+                id, first, first + parts.length).one().n;
+            const may = await this.ledger({
+                op: 'write', ip: req.headers.get(IP_HEADER) ?? '', parts: parts.length,
+                bytes: Math.min(ROOM_QUOTA_BYTES, this.used() - replaced + total),
+            });
+            if (!may.ok) return text(may.why, may.why === 'daily upload limit' ? 429 : 507);
             this.sql.exec('DELETE FROM blobs WHERE id = ? AND part >= ? AND part < ?', id, first, first + parts.length);
             if (!this.makeRoom(total, id)) return text('room storage full', 507);
             const now = Date.now();
@@ -673,11 +758,15 @@ export class TableRoom implements DurableObject {
         return text('method not allowed', 405);
     }
 
+    /** Bytes of files in this room. */
+    private used(): number {
+        return this.sql.exec<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM blobs').one().n;
+    }
+
     /** Frees space for `incoming` bytes, oldest files first, never touching
         the file being written. False when that still is not enough. */
     private makeRoom(incoming: number, keep: string): boolean {
-        const used = () => this.sql.exec<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM blobs').one().n;
-        while (used() + incoming > ROOM_QUOTA_BYTES) {
+        while (this.used() + incoming > ROOM_QUOTA_BYTES) {
             const oldest = this.sql.exec<{ id: string }>(
                 'SELECT id FROM blobs WHERE id != ? GROUP BY id ORDER BY MAX(at) LIMIT 1', keep).toArray()[0];
             if (!oldest) return false;
