@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-gJh7ww4JvVOu42msz6v7oVKMjpnGfKDKB1qD/TlnykA='; base-uri 'none'; object-src 'none'; form-action 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-gJh7ww4JvVOu42msz6v7oVKMjpnGfKDKB1qD/TlnykA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://raw.githubusercontent.com; media-src 'self' data: blob:; connect-src 'self' https://api.github.com; frame-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'">
     <!-- viewport-fit=cover is what makes env(safe-area-inset-*) report real
          numbers on a notched phone; without it they are always 0 and the
          sheet runs under the notch and the home indicator. Zoom is left
@@ -17,22 +17,16 @@
     <meta name="theme-color" content="#161514">
 
     <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com">
-    <link
-        href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Fira+Code:wght@400;600&display=swap"
-        rel="stylesheet">
+    <link rel="stylesheet" href="./vendor/fonts/ui.css">
     <!-- FontAwesome for Icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
-        integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw=="
-        crossorigin="anonymous" referrerpolicy="no-referrer">
+    <link rel="stylesheet" href="./vendor/fontawesome/css/all.min.css">
 
     <script>
         /* Where the game database and the sprites live. If you rename or move
            that folder, change THIS ONE LINE. */
         window.DATA_BASE = 'app-data/';
     </script>
-  <script defer src="./assets/trainer-license-CYE6ypDB.js"></script>
+  <script defer src="./assets/trainer-license-F3fGK1Lr.js"></script>
 <link rel="manifest" href="./manifest.webmanifest"></head>
 
 <body>

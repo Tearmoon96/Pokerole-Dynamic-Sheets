@@ -67,6 +67,22 @@ in app-data/equip-icons-db.js and app-data/equip-icons-mono-db.js.
    app-data/dnd-monochrome-icons/license.txt.
 
 --------------------------------------------------------------------------------
+Fonts and interface icons
+--------------------------------------------------------------------------------
+Served from vendor/, unmodified but for the list of files each stylesheet names.
+
+- Font Awesome Free 6.4.0 by Fonticons, Inc. — https://fontawesome.com
+  Icons: CC BY 4.0. Fonts: SIL OFL 1.1. Code: MIT License.
+  https://fontawesome.com/license/free
+- From Google Fonts (https://fonts.google.com), under the SIL Open Font License
+  1.1 (https://openfontlicense.org), each copyright its own authors: Outfit,
+  Fira Code, IM Fell English, IM Fell English SC, Baloo 2, Pixelify Sans, Cinzel,
+  Uncial Antiqua, MedievalSharp, Pirata One, Playfair Display, Oswald, Bangers,
+  Lobster, Caveat and Press Start 2P.
+- Permanent Marker by Font Diner, also from Google Fonts, under the Apache
+  License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+--------------------------------------------------------------------------------
 Game system
 --------------------------------------------------------------------------------
 Pokerole is a tabletop RPG created by the Pokerole Project:
