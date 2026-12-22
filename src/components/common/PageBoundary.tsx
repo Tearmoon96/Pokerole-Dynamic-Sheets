@@ -19,9 +19,14 @@ import { coerceSheet, coerceTrainer, isRec } from '../../state/coerce';
    Styled inline and built from plain elements on purpose: it has to work
    when the page's own stylesheet is what failed, and under the page's CSP. */
 
-/** Never put in a copy someone may send on for help: the table's passwords
-    and the Contact Center's sign-in. */
-const PRIVATE_KEYS = new Set(['pokerole_table_session', 'pokerole_table_moved', 'pokerole_contact_auth']);
+/** Never put in a copy someone may send on for help: the table's passwords,
+    the GM's hidden rolls, who was removed or let in, what the sheet watch
+    logged about the players, and the Contact Center's sign-in. */
+const PRIVATE_KEYS = new Set([
+    'pokerole_table_session', 'pokerole_table_moved', 'pokerole_table_feed', 'pokerole_table_seen',
+    'pokerole_table_lock', 'pokerole_table_removed', 'pokerole_table_watch', 'pokerole_table_watch_sheets',
+    'pokerole_contact_auth',
+]);
 const OURS = /^pokerole_/;
 const TRIED_KEY = 'pokerole_repair_tried';
 

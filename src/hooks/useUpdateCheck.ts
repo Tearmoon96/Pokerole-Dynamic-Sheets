@@ -28,7 +28,8 @@ export function useUpdateCheck(appVersion: string, appRepo: string): UpdateState
     useEffect(() => {
         if (!enabled || !appVersion || !appRepo) return;
         let live = true;
-        checkForUpdate(appVersion, appRepo).then((s) => { if (live && s) setStamp(s); });
+        void checkForUpdate(appVersion, appRepo).then((s) => { if (live && s) setStamp(s); })
+            .catch(() => { /* no news */ });
         return () => { live = false; };
     }, [enabled, appVersion, appRepo]);
 

@@ -39,8 +39,8 @@ export function GmApp({ dataOk }: { dataOk: boolean }) {
     const toast = useToast();
     useEffect(() => {
         let told = false;
-        store.onToast = (html) => {
-            toast(html);
+        store.onToast = (icon, text) => {
+            toast(icon, text);
             if (told) return;
             told = true;
             void showAlert('This browser\u2019s storage is full, so changes to the GM Screen are no longer being kept.\n\n'

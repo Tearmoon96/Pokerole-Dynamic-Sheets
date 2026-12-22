@@ -1,3 +1,4 @@
+import { safeParse } from '../lib/safeJson';
 import { TRAINER_MARKER } from './constants';
 import { genId } from './defaults';
 import { normalizeState } from './normalize';
@@ -6,7 +7,6 @@ import { sortByOrder } from '../lib/reorder';
 import type { WorkingTrainer } from './workingSet';
 import { dirEntries, ensureWorkingFolderScaffold, getDirHandle, rememberDirHandle } from '../lib/fileSystem';
 import { showAlert } from '../lib/dialog';
-import { escapeHtml } from '../lib/html';
 
 /* Reading and writing the trainer .json files.
 
@@ -54,7 +54,7 @@ export async function pickWorkingFolder(): Promise<FolderLoad> {
             diag.json++;
             try {
                 const file = await (entry as FileSystemFileHandle).getFile();
-                const parsed = JSON.parse(await file.text());
+                const parsed = safeParse(await file.text()) as Record<string, unknown> | null;
                 if (parsed && parsed[TRAINER_MARKER]) {
                     diag.marked++;
                     loaded.push({
@@ -68,7 +68,8 @@ export async function pickWorkingFolder(): Promise<FolderLoad> {
         return { loaded: [], diag, error: 'Could not read the folder: ' + (e as Error).message };
     }
 
-    ensureWorkingFolderScaffold(handle);   // fire-and-forget; must not block loading
+    /* Must not block loading, and a folder without it works the same. */
+    void ensureWorkingFolderScaffold(handle).catch(() => { /* read-only folder */ });
     return { loaded, diag };
 }
 
@@ -77,7 +78,7 @@ export async function readTrainerFiles(files: File[]): Promise<WorkingTrainer[]>
     const loaded: WorkingTrainer[] = [];
     for (const file of files.filter((f) => f.name.toLowerCase().endsWith('.json'))) {
         try {
-            const parsed = JSON.parse(await file.text());
+            const parsed = safeParse(await file.text()) as Record<string, unknown> | null;
             if (parsed && parsed[TRAINER_MARKER]) {
                 loaded.push({ id: '', handle: null, fileName: file.name, data: normalizeState(parsed) });
             }
@@ -127,7 +128,7 @@ async function heldByAnother(dir: FileSystemDirectoryHandle, name: string, id: s
     }
     if (file.size === 0) return false;
     try {
-        const parsed = JSON.parse(await file.text());
+        const parsed = safeParse(await file.text()) as Record<string, unknown> | null;
         return !(parsed && parsed[TRAINER_MARKER] && parsed.id === id);
     } catch {
         return true;    // something else's file: not ours to replace
@@ -162,6 +163,8 @@ export interface SaveOutcome {
     /** True when the files went to the Downloads folder instead. */
     downloaded: boolean;
     message: string;
+    /** For the toast that says it went well (a failure is a dialog). */
+    icon?: string;
 }
 
 /** Save every loaded trainer back to its JSON file. */
@@ -174,7 +177,7 @@ export async function saveAllTrainers(trainers: WorkingTrainer[]): Promise<SaveO
             if (!dir) {
                 dir = await window.showDirectoryPicker({ mode: 'readwrite' });
                 rememberDirHandle(dir);
-                ensureWorkingFolderScaffold(dir);
+                void ensureWorkingFolderScaffold(dir).catch(() => { /* the save itself will say */ });
             }
             if (dir.requestPermission) {
                 const perm = await dir.requestPermission({ mode: 'readwrite' });
@@ -200,7 +203,7 @@ export async function saveAllTrainers(trainers: WorkingTrainer[]): Promise<SaveO
                     const wanted = trainerFileName(t);
                     const name = await firstFree(wanted,
                         async (n) => names.has(n.toLowerCase()) || await heldByAnother(dir!, n, t.id));
-                    if (name !== wanted) moved.push(escapeHtml(t.data.name || 'A trainer') + ' is now in ' + escapeHtml(name));
+                    if (name !== wanted) moved.push((t.data.name || 'A trainer') + ' is now in ' + name);
                     t.handle = await dir.getFileHandle(name, { create: true });
                     t.fileName = t.handle.name;
                     names.add(name.toLowerCase());
@@ -212,7 +215,7 @@ export async function saveAllTrainers(trainers: WorkingTrainer[]): Promise<SaveO
             }
             return {
                 ok: true, downloaded: false,
-                message: '<i class="fa-solid fa-circle-check"></i> Saved ' + trainers.length
+                icon: 'fa-circle-check', message: 'Saved ' + trainers.length
                     + ' trainer' + plural(trainers.length) + ' to the folder'
                     + (moved.length ? ' — ' + moved.join('; ') + '.' : ''),
             };
@@ -234,7 +237,7 @@ export async function saveAllTrainers(trainers: WorkingTrainer[]): Promise<SaveO
     downloadAllTrainers(trainers, true);
     return {
         ok: true, downloaded: true,
-        message: '<i class="fa-solid fa-download"></i> Downloaded ' + trainers.length + ' trainer file(s)',
+        icon: 'fa-download', message: 'Downloaded ' + trainers.length + ' trainer file(s)',
     };
 }
 
@@ -255,7 +258,7 @@ export function downloadAllTrainers(trainers: WorkingTrainer[], clearsDirty: boo
     write fails, so the caller can abort. */
 export async function writeTrainerFile(
     entry: WorkingTrainer, fname: string,
-): Promise<{ message: string } | null> {
+): Promise<{ icon: string; message: string } | null> {
     const json = trainerJson(entry);
     const dir = getDirHandle();
 
@@ -277,7 +280,7 @@ export async function writeTrainerFile(
             await w.close();
             entry.handle = h;
             entry.fileName = h.name;
-            return { message: '<i class="fa-solid fa-circle-check"></i> Saved ' + escapeHtml(entry.fileName) + ' to the folder' };
+            return { icon: 'fa-circle-check', message: 'Saved ' + entry.fileName + ' to the folder' };
         } catch (e) { void showAlert('Could not save the file: ' + (e as Error).message, { title: 'Not saved', icon: 'fa-triangle-exclamation' }); return null; }
     }
 
@@ -292,12 +295,12 @@ export async function writeTrainerFile(
             await w.close();
             entry.handle = h;
             entry.fileName = h.name;
-            return { message: '<i class="fa-solid fa-circle-check"></i> Saved ' + escapeHtml(entry.fileName) };
+            return { icon: 'fa-circle-check', message: 'Saved ' + entry.fileName };
         } catch { return null; }   // user cancelled the save dialog
     }
 
     // No File System Access API: fall back to a download
     download(json, fname);
     entry.fileName = fname;
-    return { message: '<i class="fa-solid fa-download"></i> Downloaded ' + escapeHtml(fname) };
+    return { icon: 'fa-download', message: 'Downloaded ' + fname };
 }

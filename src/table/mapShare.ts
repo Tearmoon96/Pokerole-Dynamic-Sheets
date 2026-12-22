@@ -192,16 +192,20 @@ export async function prepareImage(file: Blob): Promise<{ blob: Blob; w: number;
     return { blob, w, h };
 }
 
-/** Whether a picture's real width and height are within what a shared map
-    may be. Reads the size off a detached image, which the browser sizes from
-    the file's header: nothing is decoded or drawn for it. */
-function withinMapSide(blob: Blob): Promise<boolean> {
+/** Whether a picture of this size may be a shared map. */
+function mapSizeOk(w: number, h: number): boolean {
+    return w >= 1 && h >= 1 && w <= LIMITS.MAX_MAP_SIDE && h <= LIMITS.MAX_MAP_SIDE && w * h <= LIMITS.MAX_MAP_AREA;
+}
+
+/** Whether a picture's real width and height pass `ok`. Reads the size off a
+    detached image, which the browser sizes from the file's header: nothing is
+    decoded or drawn for it. */
+function pictureIs(blob: Blob, ok: (w: number, h: number) => boolean): Promise<boolean> {
     return new Promise((resolve) => {
         const url = URL.createObjectURL(blob);
         const img = new Image();
-        const done = (ok: boolean) => { URL.revokeObjectURL(url); resolve(ok); };
-        img.onload = () => done(img.naturalWidth >= 1 && img.naturalHeight >= 1
-            && img.naturalWidth <= LIMITS.MAX_MAP_SIDE && img.naturalHeight <= LIMITS.MAX_MAP_SIDE);
+        const done = (fits: boolean) => { URL.revokeObjectURL(url); resolve(fits); };
+        img.onload = () => done(ok(img.naturalWidth, img.naturalHeight));
         img.onerror = () => done(false);
         img.src = url;
     });
@@ -759,7 +763,7 @@ export class MapShare {
             if (!m.image.type.startsWith('image/') || m.image.size === 0) throw new Error('That is not a picture.');
             const title = cleanText(m.title, LIMITS.MAX_TITLE) || 'Map';
             const w = Math.round(m.w), h = Math.round(m.h);
-            if (!(w > 0 && h > 0 && w <= LIMITS.MAX_MAP_SIDE && h <= LIMITS.MAX_MAP_SIDE)) throw new Error('That picture is too big.');
+            if (!mapSizeOk(w, h)) throw new Error('That picture is too big.');
             await this.stage('mm:' + m.mapId, m.image, w, h, title, m.live, m.mapId, m.objects, m.gen);
             /* A World Builder scene: on show at once, and the one it takes
                over from leaves the table — players moved on from it. */
@@ -817,7 +821,7 @@ export class MapShare {
                may say otherwise, and a small file can unpack to one far too
                large for a phone to hold. Its header is read before any of it
                is drawn. */
-            if (!await withinMapSide(blob)) throw new Error('the picture is larger than a shared map may be');
+            if (!await pictureIs(blob, mapSizeOk)) throw new Error('the picture is larger than a shared map may be');
             if (abort.signal.aborted || this.fetching !== file.id) return;
             if (this.view.url) URL.revokeObjectURL(this.view.url);
             this.currentFile = file.id;
@@ -872,12 +876,18 @@ export class MapShare {
                 if (!body || body.base !== base || !this.view.url) return;
                 const shown: PatchView[] = [];
                 let missingOne = false;
+                let room = LIMITS.MAX_PATCH_PICTURES * this.view.w * this.view.h;
                 for (const p of body.patches) {
                     if (p.x + p.w > this.view.w || p.y + p.h > this.view.h) continue;
+                    room -= p.w * p.h;
+                    if (room < 0) break;
                     let url = this.patchUrls.get(p.file.id);
                     if (!url) {
                         try {
                             const blob = await files.download(p.file);
+                            /* The size it says is the size it is, or it does
+                               not go on: see `fetch` below. */
+                            if (!await pictureIs(blob, (w, h) => w === p.w && h === p.h)) continue;
                             if (this.currentFile !== base) break;
                             url = URL.createObjectURL(blob);
                             this.patchUrls.set(p.file.id, url);

@@ -1,4 +1,4 @@
-import type { ItemEntry, MoveEntry } from '../data/types';
+import type { ItemEntry, MoveEntry, PokedexEntry } from '../data/types';
 import { damageBonuses } from '../gm/moves';
 import type { DamageBonus } from '../gm/moves';
 import { RANKS } from '../lib/ranks';
@@ -16,6 +16,33 @@ export interface CardMove extends MoveEntry {
     Learned?: string;
     Attributes?: { AccuracyReduction?: number;[key: string]: unknown };
     AddedEffects?: { Ailments?: { Type: string; Affects?: string; ChanceDice?: number }[];[key: string]: unknown };
+}
+
+/** The species' own learnset, each move with the rank it is learned at. */
+export function speciesMovesOf(p: PokedexEntry, moves: MoveEntry[]): CardMove[] {
+    return (p.Moves || [])
+        .map((m) => {
+            const full = moves.find((x) => x.Name === m.Name);
+            return full ? ({ ...full, Learned: m.Learned } as CardMove) : null;
+        })
+        .filter((m): m is CardMove => !!m);
+}
+
+/** The moves added by hand on this sheet. */
+export function customMovesOf(sheet: CardSheet, moves: MoveEntry[]): CardMove[] {
+    return sheet.customMoves
+        .map((name) => moves.find((m) => m.Name === name))
+        .filter((m): m is MoveEntry => !!m)
+        .map((m) => ({ ...(m as CardMove), Learned: 'Custom' }));
+}
+
+/** Items by the name typed on a sheet, whatever its case. */
+export function itemFinder(items: ItemEntry[]): (name: string) => ItemEntry | null {
+    return (name) => {
+        const want = String(name || '').trim().toLowerCase();
+        if (!want) return null;
+        return items.find((i) => String(i.Name || '').trim().toLowerCase() === want) || null;
+    };
 }
 
 export function applyMoveOverrides(sheet: CardSheet, move: CardMove): CardMove {

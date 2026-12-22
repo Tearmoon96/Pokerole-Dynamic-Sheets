@@ -66,7 +66,7 @@ export function readSpriteFile(
                     savedName = await writeCustomImageTo(dir, 'Pokemons', imageId, file);
                     if (savedName) {
                         if (sheet.customImageFile && sheet.customImageFile !== savedName) {
-                            deleteCustomImage('Pokemons', sheet.customImageFile);
+                            void deleteCustomImage('Pokemons', sheet.customImageFile);
                         }
                         invalidateCustomImage('Pokemons', savedName);   // fresh bytes
                     }

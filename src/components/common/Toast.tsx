@@ -2,8 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from 'react';
 
 /* The one transient message the sheet shows — saves, storage warnings, the
-   "that's trainer gear" nudge. Callers pass a small HTML fragment because the
-   messages carry a FontAwesome glyph; nothing user-typed reaches it unescaped. */
+   "that's trainer gear" nudge. An icon and a text, drawn as text: names people
+   type, and what a file or an error says, go in it as they are. */
 
 const TOAST_MS = 2400;
 
@@ -19,7 +19,8 @@ export interface ToastSkin {
 export const SHEET_TOAST: ToastSkin = { id: 'save-toast', className: 'save-toast', ms: TOAST_MS };
 export const GM_TOAST: ToastSkin = { id: 'toast', className: '', ms: 3200 };
 
-type ToastFn = (html: string) => void;
+/** `icon` is a FontAwesome name, e.g. `fa-download`. */
+export type ToastFn = (icon: string, text: ReactNode) => void;
 
 const Ctx = createContext<ToastFn>(() => {});
 
@@ -30,12 +31,12 @@ export function useToast(): ToastFn {
 export function ToastProvider(
     { children, skin = SHEET_TOAST }: { children: ReactNode; skin?: ToastSkin },
 ) {
-    const [html, setHtml] = useState('');
+    const [note, setNote] = useState<{ icon: string; text: ReactNode } | null>(null);
     const [shown, setShown] = useState(false);
     const timer = useRef<number | null>(null);
 
-    const flash = useCallback((next: string) => {
-        setHtml(next);
+    const flash = useCallback<ToastFn>((icon, text) => {
+        setNote({ icon, text });
         setShown(true);
         if (timer.current != null) clearTimeout(timer.current);
         timer.current = window.setTimeout(() => setShown(false), skin.ms);
@@ -49,8 +50,9 @@ export function ToastProvider(
             <div
                 id={skin.id}
                 className={(skin.className + (shown ? ' show' : '')).trim()}
-                dangerouslySetInnerHTML={{ __html: html }}
-            />
+            >
+                {note && <><i className={'fa-solid ' + note.icon}></i> {note.text}</>}
+            </div>
         </Ctx.Provider>
     );
 }

@@ -1,3 +1,4 @@
+import { safeParse } from '../../lib/safeJson';
 import { useRef } from 'react';
 import { useSheetStore } from '../../state/SheetContext';
 import { useAppData } from '../../data/AppDataContext';
@@ -18,7 +19,7 @@ export function CaptureWildButton() {
 
     const capture = async (file: File) => {
         let parsed: Record<string, unknown>;
-        try { parsed = JSON.parse(await file.text()); }
+        try { parsed = safeParse(await file.text()) as Record<string, unknown>; }
         catch { void showAlert('That file is not valid JSON.', { title: 'Cannot open that file', icon: 'fa-file-circle-xmark' }); return; }
 
         if (!parsed || !parsed[WILD_MARKER] || !parsed.dexId) {
@@ -37,6 +38,7 @@ export function CaptureWildButton() {
         };
 
         let message = '';
+        let icon = '';
         let failure = '';
         store.update((s: TrainerState) => {
             /* Team full: the capture still succeeds, it just goes to storage —
@@ -47,14 +49,13 @@ export function CaptureWildButton() {
                     + 'Release something, or add a box, before capturing another.';
                 return;
             }
-            message = put.where === 'team'
-                ? '<i class="fa-solid fa-hand-sparkles"></i> Captured ' + escapeHtml(caught) + '!'
-                : '<i class="fa-solid fa-box-archive"></i> Captured ' + escapeHtml(caught)
-                    + ' — team was full, sent to ' + escapeHtml(put.box) + '.';
+            icon = put.where === 'team' ? 'fa-hand-sparkles' : 'fa-box-archive';
+            message = 'Captured ' + caught + (put.where === 'team'
+                ? '!' : ' — team was full, sent to ' + put.box + '.');
         });
 
         if (failure) void showAlert(failure);
-        else if (message) toast(message);
+        else if (message) toast(icon, message);
     };
 
     return (
@@ -82,8 +83,3 @@ export function CaptureWildButton() {
     );
 }
 
-function escapeHtml(str: string): string {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}

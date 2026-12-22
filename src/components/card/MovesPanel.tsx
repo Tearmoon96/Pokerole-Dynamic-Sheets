@@ -5,7 +5,7 @@ import { MoveCard } from './MoveCard';
 import { PainFlag } from './TotalFlags';
 import { Suggestions } from '../common/Suggestions';
 import {
-    applyMoveOverrides, computeMoveTotals, getOrderedMoves,
+    applyMoveOverrides, computeMoveTotals, customMovesOf, getOrderedMoves, itemFinder,
 } from '../../card/moves';
 import type { CardMove } from '../../card/moves';
 import { painPenalty, resolvePoolValue } from '../../card/pools';
@@ -46,18 +46,8 @@ export function MovesPanel({ speciesMoves, onEditMove, onDeleteMove }: {
         return () => document.removeEventListener('click', close);
     }, [filterMenuOpen]);
 
-    const customMoves: CardMove[] = sheet.customMoves
-        .map((name) => data.moves.find((m) => m.Name === name))
-        .filter(Boolean)
-        .map((m) => ({ ...(m as CardMove), Learned: 'Custom' }));
-
-    const allMoves = getOrderedMoves(speciesMoves, customMoves, sheet);
-
-    const itemByName = (name: string) => {
-        const want = String(name || '').trim().toLowerCase();
-        if (!want) return null;
-        return data.items.find((i) => String(i.Name || '').trim().toLowerCase() === want) || null;
-    };
+    const allMoves = getOrderedMoves(speciesMoves, customMovesOf(sheet, data.moves), sheet);
+    const itemByName = itemFinder(data.items);
 
     /* "Pinned" is a cross-cutting filter (show only pinned moves); the rest of
        activeFilters are learn-ranks. They combine — e.g. Pinned together with

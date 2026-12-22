@@ -67,6 +67,9 @@ const THRESHOLD_KEY = 'pokerole_map_table_threshold';
 export const DEFAULT_THRESHOLD = 0.15;
 /** Changed more than this share of the picture: send it whole instead. */
 const MAX_PATCH_SHARE = 0.45;
+/** ...and the pieces over one picture, all together: a player's page holds
+    every one of them unpacked. */
+const MAX_PATCHED_SHARE = 2;
 
 export type LiveMode = 'off' | 'live' | 'paused' | 'held';
 
@@ -169,6 +172,8 @@ export class TableLiveLink {
     private canvas: HTMLCanvasElement | null = null;
     private gen = '';
     private pieces = 0;
+    /** Their area, in pictures. */
+    private patched = 0;
     /** Sync was pressed while a picture was still on its way. */
     private syncAfter = false;
     private loader = exportLoader(null);
@@ -351,6 +356,7 @@ export class TableLiveLink {
         this.canvas = null;
         this.gen = '';
         this.pieces = 0;
+        this.patched = 0;
     }
 
     /** The pieces players need to go from the picture they have to `next`:
@@ -363,6 +369,7 @@ export class TableLiveLink {
         const area = rects.reduce((n, r) => n + r.w * r.h, 0);
         if (rects.length > MAX_LINK_PATCHES || area > MAX_PATCH_SHARE * next.width * next.height) return null;
         if (this.pieces + rects.length > MAX_PICTURE_PATCHES) return null;
+        if (this.patched + area / (next.width * next.height) > MAX_PATCHED_SHARE) return null;
         return Promise.all(rects.map(async (r) => ({ ...r, image: await cutOut(next, r) })));
     }
 
@@ -421,6 +428,8 @@ export class TableLiveLink {
             if (live) {
                 this.canvas = view.canvas;
                 this.pieces = pieces ? this.pieces + pieces.length : 0;
+                this.patched = pieces
+                    ? this.patched + pieces.reduce((n, p) => n + p.w * p.h, 0) / (view.canvas.width * view.canvas.height) : 0;
                 this.gen = gen;
             } else {
                 this.forgetPicture();

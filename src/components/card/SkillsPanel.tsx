@@ -22,7 +22,7 @@ interface Category {
     skills: { key: keyof CardSkills; label: string }[];
 }
 
-const CATEGORIES: Category[] = [
+export const CATEGORIES: Category[] = [
     {
         key: 'fight', label: 'Fight', icon: 'fa-shield-halved', skills: [
             { key: 'brawl', label: 'Brawl' },

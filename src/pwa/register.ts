@@ -51,6 +51,23 @@ export function registerServiceWorker(): void {
         onNeedRefresh() { waiting = true; announce(); },
         onOfflineReady() { /* nothing to say: it already worked offline */ },
     });
+    dropOldCaches();
+}
+
+/* Caches no worker of ours reads any more (vite.config.ts): the fonts and
+   icons are the site's own now, and the old sprite one held sealed answers
+   that Chrome counts as megabytes each. A worker does not clear a runtime
+   cache it merely stopped naming. */
+const OLD_CACHES = ['pokerole-remote-sprites', 'pokerole-fonts', 'pokerole-cdn', 'pokerole-cdn-cors'];
+
+function dropOldCaches(): void {
+    /* Only once the new worker is in charge: the page's own requests are
+       answered by the old one until then. */
+    const sw = navigator.serviceWorker;
+    if (typeof caches === 'undefined' || !sw.controller) return;
+    void caches.has('pokerole-remote-sprites-cors')
+        .then((current) => (current ? Promise.all(OLD_CACHES.map((name) => caches.delete(name))) : undefined))
+        .catch(() => { /* storage unreachable: they age out */ });
 }
 
 /* A tiny store rather than a context: the four pages have four separate React

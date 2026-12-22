@@ -1,3 +1,4 @@
+import { safeParse } from '../lib/safeJson';
 import {
     COMBAT_KEY, DEFAULT_NAME_OPTS, GM_KEY, PANEL_MAX_W, PANEL_MIN_W,
     combatPanelKey, expandPanelKeys,
@@ -326,7 +327,7 @@ export function normalizeGifts(raw: unknown): GmGift[] {
 
 export function loadGmState(): GmState {
     try {
-        const saved = JSON.parse(localStorage.getItem(GM_KEY) || 'null');
+        const saved = safeParse(localStorage.getItem(GM_KEY) || 'null');
         if (saved && typeof saved === 'object') return normalizeGmState(saved);
     } catch { /* corrupt or private mode: start fresh */ }
     return defaultGmState();
@@ -351,7 +352,7 @@ export function writeGmState(state: GmState): string {
 export function readGmState(): { raw: string; state: GmState } | null {
     try {
         const raw = localStorage.getItem(GM_KEY);
-        const saved = raw ? JSON.parse(raw) : null;
+        const saved = raw ? safeParse(raw) : null;
         if (raw && saved && typeof saved === 'object') return { raw, state: normalizeGmState(saved) };
     } catch { /* corrupt or private mode */ }
     return null;

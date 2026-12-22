@@ -20,7 +20,8 @@ export function PhotoModal({ open, onClose }: { open: boolean; onClose: () => vo
         setFullRes(null);
         if (!open || !sheet.photoFile) return;
         let live = true;
-        readCustomImage('Trainers', sheet.photoFile).then((url) => { if (live && url) setFullRes(url); });
+        void readCustomImage('Trainers', sheet.photoFile).then((url) => { if (live && url) setFullRes(url); })
+            .catch(() => { /* not readable: the copy in the sheet stays */ });
         return () => { live = false; };
     }, [open, sheet.photoFile]);
 

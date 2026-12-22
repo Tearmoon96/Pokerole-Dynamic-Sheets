@@ -1,3 +1,4 @@
+import { safeParse } from '../../lib/safeJson';
 import { useRef } from 'react';
 import { Panel } from './Panel';
 import { MonRow, PoolBar } from './RosterBits';
@@ -70,7 +71,7 @@ export function RosterPanel({ onReorder, onOpenTip, cycleStatus }: {
     const focusedCombat = state.combats.find((c) => c.gid === state.combatFocus) || state.combats[0];
     /* Named in the toast only when there is a choice to have got wrong. */
     const intoWhere = state.combats.length > 1 && focusedCombat
-        ? ' joins ' + escapeHtml(focusedCombat.name) + '.' : ' joins the fight.';
+        ? ' joins ' + focusedCombat.name + '.' : ' joins the fight.';
 
     const addParticipant = (part: Partial<GmCombatant>) => store.update((s) => {
         const gid = s.combats.some((c) => c.gid === s.combatFocus)
@@ -89,7 +90,7 @@ export function RosterPanel({ onReorder, onOpenTip, cycleStatus }: {
         const ids: string[] = [];
         for (const file of files) {
             let parsed: Record<string, unknown>;
-            try { parsed = JSON.parse(await file.text()); }
+            try { parsed = safeParse(await file.text()) as Record<string, unknown>; }
             catch { skipped++; continue; }
             /* Trainer and wild files both carry their homebrew species. */
             if (parsed) adoptHomebrew(parsed[HOMEBREW_FIELD]);
@@ -106,16 +107,16 @@ export function RosterPanel({ onReorder, onOpenTip, cycleStatus }: {
             if (parsed && (parsed[TRAINER_MARKER] || looksTrainer)) {
                 const res = upsertWorkingTrainer(parsed as never);
                 if (res === 'quota') {
-                    toast('<i class="fa-solid fa-triangle-exclamation"></i> Browser storage is full '
-                        + '&mdash; could not load ' + escapeHtml(String(parsed.name || file.name)) + '.');
+                    toast('fa-triangle-exclamation', 'Browser storage is full '
+                        + '— could not load ' + (String(parsed.name || file.name)) + '.');
                     continue;
                 }
                 if (!state.trainerIds.includes(parsed.id as string) && !ids.includes(parsed.id as string)) {
                     ids.push(parsed.id as string);
                 }
                 if (res === 'exists') {
-                    toast('<i class="fa-solid fa-id-card"></i> ' + escapeHtml(String(parsed.name || 'Trainer'))
-                        + ' is already open in the License page &mdash; showing that live copy.');
+                    toast('fa-id-card', (String(parsed.name || 'Trainer'))
+                        + ' is already open in the License page — showing that live copy.');
                 }
                 added++;
                 continue;
@@ -123,8 +124,8 @@ export function RosterPanel({ onReorder, onOpenTip, cycleStatus }: {
             skipped++;
         }
         if (skipped) {
-            toast('<i class="fa-solid fa-circle-info"></i> ' + skipped
-                + ' file(s) skipped &mdash; not trainer or wild-Pok&eacute;mon JSON.');
+            toast('fa-circle-info', skipped
+                + ' file(s) skipped — not trainer or wild-Pokémon JSON.');
         }
         if (added) {
             store.update((s) => {
@@ -266,8 +267,7 @@ export function RosterPanel({ onReorder, onOpenTip, cycleStatus }: {
                                     onClick={() => {
                                         /* By id, not by index: this outlives the render that made it */
                                         addParticipant({ label: t.name || 'Trainer', kind: 'trainer', src: 'T:' + id } as never);
-                                        toast('<i class="fa-solid fa-khanda"></i> '
-                                            + escapeHtml(t.name || 'Trainer') + intoWhere);
+                                        toast('fa-khanda', (t.name || 'Trainer') + intoWhere);
                                     }}
                                 >
                                     <i className="fa-solid fa-khanda"></i>
@@ -357,8 +357,7 @@ export function RosterPanel({ onReorder, onOpenTip, cycleStatus }: {
                                                                 label, kind: 'mon', dexId: x.slot.dexId,
                                                                 src: 'M:' + id + ':' + x.idx,
                                                             } as never);
-                                                            toast('<i class="fa-solid fa-khanda"></i> '
-                                                                + escapeHtml(label) + intoWhere);
+                                                            toast('fa-khanda', label + intoWhere);
                                                         }}
                                                     >
                                                         <i className="fa-solid fa-khanda"></i>
@@ -418,8 +417,7 @@ export function RosterPanel({ onReorder, onOpenTip, cycleStatus }: {
                                             addParticipant({
                                                 label, kind: 'wild', dexId, src: 'w:' + w.gid,
                                             } as never);
-                                            toast('<i class="fa-solid fa-khanda"></i> '
-                                                + escapeHtml(label) + intoWhere);
+                                            toast('fa-khanda', label + intoWhere);
                                         }}
                                     >
                                         <i className="fa-solid fa-khanda"></i>
@@ -510,7 +508,7 @@ export function RosterPanel({ onReorder, onOpenTip, cycleStatus }: {
                                 .filter((t) => t && t.id && !state.trainerIds.includes(t.id))
                                 .map((t) => t.id);
                             if (!fresh.length) {
-                                toast('<i class="fa-solid fa-circle-info"></i> No new trainers found in the shared set. '
+                                toast('fa-circle-info', 'No new trainers found in the shared set. '
                                     + 'Open them in the Trainer License page first, or load their .json here.');
                                 return;
                             }
@@ -617,8 +615,3 @@ export function RosterPanel({ onReorder, onOpenTip, cycleStatus }: {
     );
 }
 
-function escapeHtml(str: string): string {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}

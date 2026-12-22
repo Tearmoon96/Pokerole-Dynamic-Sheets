@@ -14,13 +14,14 @@ import type { MonPreview, PokemonSheet } from '../../state/types';
    full-res copy is on disk, so without one the species sprite stands in rather
    than leaving a broken image if the folder turns out to be unreachable. */
 
-export function MonSprite({ pokemon, sheet, preview, className, style, title }: {
+export function MonSprite({ pokemon, sheet, preview, className, style, title, loading }: {
     pokemon: PokedexEntry;
     sheet: PokemonSheet | null;
     preview: MonPreview | null;
     className?: string;
     style?: CSSProperties;
     title?: string;
+    loading?: 'lazy' | 'eager';
 }) {
     const pv = preview || defaultPreview();
     const folder = SPRITE_FOLDERS[standInType(pokemon.Image, pv)] || 'HomeSprites';
@@ -35,7 +36,8 @@ export function MonSprite({ pokemon, sheet, preview, className, style, title }: 
         setFullRes(null);
         if (!customFile) return;
         let live = true;
-        readCustomImage('Pokemons', customFile).then((url) => { if (live && url) setFullRes(url); });
+        void readCustomImage('Pokemons', customFile).then((url) => { if (live && url) setFullRes(url); })
+            .catch(() => { /* not readable: the copy in the sheet stays */ });
         return () => { live = false; };
     }, [customFile]);
 
@@ -60,6 +62,7 @@ export function MonSprite({ pokemon, sheet, preview, className, style, title }: 
             className={className}
             style={spriteStyle}
             title={title}
+            loading={loading}
         />
     );
 }

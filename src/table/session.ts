@@ -22,6 +22,7 @@ import { savedColor } from './colors';
 import { CRIT_MARGIN } from '../gm/constants';
 import { canReroll, face, netOf, roll } from '../gm/dice';
 import { boxOpen, boxSeal, deriveRoom, exportDhPublic, fingerprint, generateDhKeys, seal, sign, unseal, verify } from './crypto';
+import { openPrivate, sealPrivate } from './private';
 import type { RoomSecrets } from './crypto';
 import { formatLobbyId, fromB64u, generatePassword, normaliseLobbyId, toB64u, utf8 } from './encoding';
 import type { Bytes } from './encoding';
@@ -30,7 +31,7 @@ import {
     rememberHostRoom,
 } from './identity';
 import type { Identity } from './identity';
-import { HEARTBEAT_MS, LIMITS, PRESENCE_TIMEOUT_MS, PROTOCOL_VERSION, randomId } from './protocol';
+import { HEARTBEAT_MS, LIMITS, PRESENCE_TIMEOUT_MS, PROTOCOL_VERSION, WIRE_REV, randomId } from './protocol';
 import type { Body, Inner, RollExtras, WireMember, WireRoll } from './protocol';
 import type { CharKey } from './slim';
 import { roomUrl } from './relay';
@@ -60,6 +61,10 @@ export interface LocalRoll extends WireRoll {
     /** When this browser got it live (not from a history sync): the feed
         lights a fresh roll up for a moment. Local time, never sent. */
     seenAt?: number;
+    /** On the GM's page: whose roll it is, by the key that asked for it. A
+        name can pass to somebody else once its owner has left; this cannot.
+        Kept with the feed, never sent. */
+    by?: string;
 }
 
 export interface PendingRoll {
@@ -107,6 +112,10 @@ export interface TableState {
     /** Connection to the relay, not presence of the GM. */
     status: TransportStatus;
     statusDetail: string;
+    /** Reconnecting: when the next try is due (epoch ms), else 0. */
+    retryAt: number;
+    /** Times the line has dropped since this page joined. */
+    drops: number;
     /** Fatal, shown on the join screen. */
     error: string;
     /** Transient, plain text. Never HTML — see the note on notices below. */
@@ -125,6 +134,11 @@ export interface TableState {
     hostOnline: boolean;
     /** Joining: connected, and waiting for the GM's page to answer. */
     joinWait: boolean;
+    /** Members whose page is from an older build than this one, and so misses
+        some of what is sent (protocol.ts `WIRE_REV`). The GM's page only. */
+    oldPages: string[];
+    /** Between this page and the GM's, the one that has to be reloaded. */
+    oldBuild: '' | 'mine' | 'gm';
 
     /* Roll controls. */
     count: number;
@@ -168,6 +182,8 @@ function initialState(): TableState {
         phase: hasSavedSession() ? 'joining' : 'setup',
         status: 'offline',
         statusDetail: '',
+        retryAt: 0,
+        drops: 0,
         error: '',
         notice: '',
         lobbyId: '',
@@ -180,6 +196,8 @@ function initialState(): TableState {
         pending: [],
         hostOnline: false,
         joinWait: false,
+        oldPages: [],
+        oldBuild: '',
         count: 4,
         sides: 6,
         note: '',
@@ -283,7 +301,9 @@ function clearSession(): void {
 const FEED_KEY = 'pokerole_table_feed';
 
 function saveFeed(lobbyId: string, rolls: LocalRoll[]): void {
-    const kept = rolls.map((r) => (r.hidden ? { ...stripLocal(r), hidden: true } : stripLocal(r)));
+    const kept = rolls.map((r) => ({
+        ...stripLocal(r), ...(r.hidden ? { hidden: true } : {}), ...(r.by ? { by: r.by } : {}),
+    }));
     try { localStorage.setItem(FEED_KEY, JSON.stringify({ lobbyId, rolls: kept })); } catch { /* full, or private mode */ }
 }
 
@@ -294,9 +314,13 @@ function loadFeed(lobbyId: string): LocalRoll[] {
         const out: LocalRoll[] = [];
         for (const r of raw.rolls.slice(0, LIMITS.HISTORY)) {
             if (!r || typeof r !== 'object') continue;
-            const { hidden, ...wire } = r as Record<string, unknown>;
+            const { hidden, by, ...wire } = r as Record<string, unknown>;
             const roll = parseRoll(wire);
-            if (roll) out.push(hidden === true ? { ...roll, hidden: true } : roll);
+            if (!roll) continue;
+            out.push({
+                ...roll, ...(hidden === true ? { hidden: true } : {}),
+                ...(typeof by === 'string' && /^[A-Z2-7]{16}$/.test(by) ? { by } : {}),
+            });
         }
         return out;
     } catch {
@@ -367,8 +391,12 @@ function loadRemoved(lobbyId: string): Map<string, string> {
    to another tab. Kept in memory only, it started empty each time, and for the
    five minutes a message's timestamp stays acceptable the relay — or anyone
    who had recorded the traffic — could send the GM's kick or a roll round
-   again. Older than that it is worth nothing, and is not read back. */
+   again. Written on every heartbeat too, so a page that crashed forgets half
+   a minute and not the evening. Messages are dated by the relay's clock
+   (clock.ts `wall`), and a relay that lied about it could reach back as far as
+   that correction goes, so the record is kept as long as that. */
 const SEEN_KEY = 'pokerole_table_seen';
+const SEEN_KEEP_MS = LIMITS.MAX_CLOCK_FIX_MS + LIMITS.CLOCK_SKEW_MS;
 
 type Seen = Map<string, Map<string, number>>;
 
@@ -382,7 +410,7 @@ function loadSeen(lobbyId: string): Seen {
     try {
         const raw = JSON.parse(localStorage.getItem(SEEN_KEY) || 'null');
         if (!raw || raw.lobbyId !== lobbyId || !Array.isArray(raw.seen)) return out;
-        if (typeof raw.at !== 'number' || Math.abs(Date.now() - raw.at) > LIMITS.CLOCK_SKEW_MS) return out;
+        if (typeof raw.at !== 'number' || Math.abs(Date.now() - raw.at) > SEEN_KEEP_MS) return out;
         for (const entry of raw.seen.slice(-SEEN_SENDERS)) {
             if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !Array.isArray(entry[1])) continue;
             const sids = new Map<string, number>();
@@ -441,8 +469,21 @@ const GREET_GAP_MS = 3000;
 
 /* The replay check remembers this many sessions per sender and this many
    senders; see `fresh`. */
-const SEEN_SIDS = 8;
+const SEEN_SIDS = 32;
 const SEEN_SENDERS = 64;
+
+/** A name stays its owner's this long after their last roll in the feed,
+    though they left: someone who took it at once would have the two of them
+    read as one there. Short, because a player back from another device is a
+    new key too. */
+const NAME_HOLD_MS = 30 * 60 * 1000;
+
+/** The GM's page says which build it is in its first message to a newcomer;
+    this long without hearing it is a page from before it could. Generous: that
+    page may be a hidden tab, whose timers run once a minute. */
+const HOST_VER_MS = 90_000;
+/** A player's page says it right after its hello. */
+const PLAYER_VER_MS = 30_000;
 
 /** Two names that read the same are the same name at the table. */
 function nameKey(name: string): string {
@@ -499,7 +540,12 @@ export class TableSession {
        rather than by member so a player who reloads gets the feed back, while
        a heartbeat from someone already sitting there does not resend it. */
     private greeted = new Map<string, string>();
+    /** `<member>:<request id>`: one player's ids say nothing of another's. */
     private handledRids = new Set<string>();
+    /** The build each member's page announced, and when each first came: one
+        that never says is from before there was anything to say. */
+    private builds = new Map<string, number>();
+    private firstHeard = new Map<string, number>();
     private buckets = new Map<string, Bucket>();
     private ops: Bucket = { tokens: OP_BURST, last: 0 };
     private rosterAt = 0;
@@ -534,6 +580,14 @@ export class TableSession {
     /** The GM's page session the key was last announced to. */
     private keySentFor: string | null = null;
     private dhKeys = new Map<string, string>();
+    /** Player: the GM's page's own half, from the first thing it sealed here. */
+    private hostDh = '';
+    private hostBuild = 0;
+    private hostSince = 0;
+    /** Shared trainers and sealed messages are handled one at a time, in the
+        order they came: opening one takes a moment, and the next must not
+        overtake it. */
+    private inTurn: Promise<unknown> = Promise.resolve();
     private porters: Porter[] = [];
     private following = false;
 
@@ -554,6 +608,8 @@ export class TableSession {
     private api: TableApi = {
         clock: this.clock,
         publish: (body) => this.publish(body),
+        publishTo: (ids, body) => this.publishTo(ids, body),
+        hasKey: (id) => (this.store.state.isHost ? this.dhKeys.has(id) : !!this.hostDh && id === this.store.state.lobbyId),
         notify: (text) => this.notify(text),
         files: () => this.files,
         isHost: () => this.store.state.isHost,
@@ -648,8 +704,8 @@ export class TableSession {
         this.teardown();
 
         const room = await deriveRoom(lobbyId, password);
-        const dh = isHost ? null : await generateDhKeys();
-        const dhPub = dh ? await exportDhPublic(dh) : '';
+        const dh = await generateDhKeys();
+        const dhPub = await exportDhPublic(dh);
         if (isHost) {
             const addr = await hostRoomAddr(lobbyId);
             if (addr && addr !== room.addr) {
@@ -681,6 +737,10 @@ export class TableSession {
         this.lastSeenAt.clear();
         this.greeted.clear();
         this.handledRids.clear();
+        this.builds.clear();
+        this.firstHeard.clear();
+        this.hostDh = '';
+        this.hostBuild = this.hostSince = 0;
         this.buckets.clear();
         this.ops = { tokens: OP_BURST, last: Date.now() };
         this.rosterAt = this.greetAt = 0;
@@ -715,6 +775,10 @@ export class TableSession {
             s.hostOnline = isHost;
             s.locked = this.allowed !== null;
             s.removed = [...this.removed].map(([id, name]) => ({ id, name }));
+            s.oldPages = [];
+            s.oldBuild = '';
+            s.drops = 0;
+            s.retryAt = 0;
             s.error = '';
         });
 
@@ -727,6 +791,7 @@ export class TableSession {
             onMessage: (text) => { void this.receive(text); },
             onStatus: (status, detail) => this.onStatus(status, detail),
             onClock: (text) => this.clock.onFrame(text),
+            onRetry: (at) => { if (this.store.state.retryAt !== at) this.store.update((s) => { s.retryAt = at; }); },
         });
         this.transport.start();
         this.combat.begin(isHost, lobbyId);
@@ -741,7 +806,7 @@ export class TableSession {
            both features start once that is settled either way. */
         const files = this.files;
         void (async () => {
-            if (isHost && !await files.claim()) {
+            if (isHost && await files.claim() !== 'ours') {
                 this.notify('The relay\u2019s file space could not be reached; music and maps will retry.');
             }
             if (this.files !== files) return;
@@ -912,8 +977,29 @@ export class TableSession {
         }
     }
 
+    /** To `ids` alone (private.ts), each by the key their page announced;
+        whoever has announced none is left out. */
+    private async publishTo(ids: string[], body: Body): Promise<boolean> {
+        const { room, identity, dh, dhPub } = this;
+        if (!room || !identity || !dh) return false;
+        const host = this.store.state.isHost;
+        const to = ids.flatMap((id) => {
+            const key = host ? this.dhKeys.get(id) : id === this.store.state.lobbyId ? this.hostDh : '';
+            return key ? [{ id, dh: key }] : [];
+        });
+        if (!to.length) return false;
+        /* Sealed inside the queue: what is asked for first leaves first. */
+        const run = this.outbox.then(async () => {
+            const sealed = await sealPrivate(dh, dhPub, room.addr, identity.id, to, body);
+            return sealed && this.room === room ? this.publishNow(sealed) : false;
+        });
+        this.outbox = run.catch(() => false);
+        return run;
+    }
+
     private async publishNow(body: Body): Promise<boolean> {
         if (!this.room || !this.identity || !this.transport?.connected) return false;
+        await this.clock.ready();
         await this.takeSendToken();
         if (!this.room || !this.identity) return false;
 
@@ -924,7 +1010,7 @@ export class TableSession {
             k: toB64u(this.identity.publicRaw),
             sid: this.sid,
             s: ++this.seq,
-            ts: Date.now(),
+            ts: this.clock.wall(),
             b: body,
         };
 
@@ -952,6 +1038,7 @@ export class TableSession {
 
     private onStatus(status: TransportStatus, detail: string): void {
         this.store.update((s) => {
+            if (s.status === 'online' && status !== 'online' && this.transport) s.drops += 1;
             s.status = status;
             s.statusDetail = detail;
             if (status !== 'online') s.hostOnline = s.isHost;
@@ -972,6 +1059,16 @@ export class TableSession {
         }
     }
 
+    /** The connection panel's "Try now". */
+    reconnect(): void {
+        this.transport?.retryNow();
+    }
+
+    /** When the GM's page was last heard (epoch ms), 0 for never. */
+    get lastHeardHost(): number {
+        return this.hostSeenAt;
+    }
+
     private announce(): Promise<boolean> {
         const hello = this.publish({ k: 'hello', name: this.store.state.myName, color: savedColor() });
         /* The key once per page of the GM's: on joining, and again when the
@@ -979,6 +1076,7 @@ export class TableSession {
         if (!this.store.state.isHost && this.dhPub && this.keySentFor !== this.hostSid) {
             this.keySentFor = this.hostSid;
             void this.publish({ k: 'key', dh: this.dhPub });
+            void this.publish({ k: 'ver', rev: WIRE_REV });
         }
         return hello;
     }
@@ -998,6 +1096,8 @@ export class TableSession {
 
     private tick(): void {
         void this.announce();
+        this.keepSeen();
+        this.checkBuilds();
 
         if (this.store.state.isHost) {
             this.prunePresence();
@@ -1021,6 +1121,31 @@ export class TableSession {
         if (this.store.state.pending.some((p) => p.at < cutoff)) {
             this.store.update((s) => { s.pending = s.pending.filter((p) => p.at >= cutoff); });
         }
+    }
+
+    /** Who at the table is on another build. Two of them read each other
+        only in part, and what one cannot read it drops without a word. */
+    private checkBuilds(): void {
+        const now = Date.now();
+        const s = this.store.state;
+        if (s.isHost) {
+            const old: string[] = [];
+            let mine = false;
+            for (const id of this.names.keys()) {
+                if (id === s.myId) continue;
+                const rev = this.builds.get(id);
+                if (rev !== undefined && rev > WIRE_REV) mine = true;
+                else if (rev === undefined ? now - (this.firstHeard.get(id) ?? now) > PLAYER_VER_MS : rev < WIRE_REV) old.push(id);
+            }
+            const mark = mine ? 'mine' : '';
+            if (old.join() === s.oldPages.join() && mark === s.oldBuild) return;
+            this.store.update((st) => { st.oldPages = old; st.oldBuild = mark; });
+            return;
+        }
+        const mark = !this.hostSince ? ''
+            : this.hostBuild ? (this.hostBuild > WIRE_REV ? 'mine' : this.hostBuild < WIRE_REV ? 'gm' : '')
+                : now - this.hostSince > HOST_VER_MS ? 'gm' : '';
+        if (mark !== s.oldBuild) this.store.update((st) => { st.oldBuild = mark; });
     }
 
     /* ------------------------------------------------------------- inbound */
@@ -1061,7 +1186,9 @@ export class TableSession {
         /* A player acts on the GM's key alone (dispatch), so anyone else's
            message is dropped before the costly checks, not after. */
         if (!this.store.state.isHost && inner.f !== this.store.state.lobbyId) return;
-        if (Math.abs(Date.now() - inner.ts) > LIMITS.CLOCK_SKEW_MS) return;
+        await this.clock.ready();
+        if (!this.room || !this.identity) return;
+        if (Math.abs(this.clock.wall() - inner.ts) > LIMITS.CLOCK_SKEW_MS) return;
 
         let publicRaw: Bytes;
         try { publicRaw = fromB64u(inner.k); } catch { return; }
@@ -1127,8 +1254,14 @@ export class TableSession {
             else if (!this.names.has(inner.f) || !this.allowOp()) return;
             else if (body.k === 'pc') this.combat.onPc(inner.f, this.names.get(inner.f)!, body);
             else if (body.k === 'turn') this.combat.onTurn(inner.f, body);
-            else if (body.k === 'key') this.dhKeys.set(inner.f, body.dh);
-            else if (body.k === 'npcset') void this.npcs.onSet(inner.f, body);
+            else if (body.k === 'key') {
+                const known = this.dhKeys.get(inner.f) === body.dh;
+                this.dhKeys.set(inner.f, body.dh);
+                if (!known) this.npcs.arrived(inner.f);
+            }
+            else if (body.k === 'ver') { this.builds.set(inner.f, body.rev); this.checkBuilds(); }
+            else if (body.k === 'priv') this.takePrivate(inner.f, body);
+            else if (body.k === 'npcset') this.takeInTurn(() => this.npcs.onSet(inner.f, body));
             else if (body.k === 'npcwant') this.npcs.onWant(inner.f, body.id);
             else if (body.k === 'giftr') {
                 if (this.npcs.onGiftReply(inner.f, body, this.names.get(inner.f)!)) this.watch.giftTaken(inner.f);
@@ -1155,6 +1288,9 @@ export class TableSession {
            hello, so say it now rather than at the next heartbeat. */
         if (inner.sid !== this.hostSid) {
             this.hostSid = inner.sid;
+            this.hostSince = Date.now();
+            this.hostBuild = 0;
+            this.hostDh = '';
             void this.announce();
             /* ...and it has no copy of our sheet to watch against yet. */
             this.watch.resend();
@@ -1245,15 +1381,25 @@ export class TableSession {
                 break;
 
             case 'npcs':
-                this.npcs.onList(body.ids);
+                this.takeInTurn(() => this.npcs.onList(body));
                 break;
 
             case 'npc':
-                void this.npcs.onNpc(body);
+                this.takeInTurn(() => this.npcs.onNpc(body));
                 break;
 
             case 'gift':
+                /* Not in turn: it may fetch a picture first. */
                 void this.npcs.onGift(body);
+                break;
+
+            case 'priv':
+                this.takePrivate(inner.f, body);
+                break;
+
+            case 'ver':
+                this.hostBuild = body.rev;
+                this.checkBuilds();
                 break;
 
             case 'giftoff':
@@ -1290,6 +1436,34 @@ export class TableSession {
         }
     }
 
+    /** One after another, and never past this room: a table left meanwhile
+        takes nothing more of the old one's. */
+    private takeInTurn(run: () => unknown): void {
+        const room = this.room;
+        this.inTurn = this.inTurn.then(() => (this.room === room ? run() : undefined)).catch(() => undefined);
+    }
+
+    /** A message for some of the table alone (private.ts). Its sender is
+        already proved; what it may hold is settled there. */
+    private takePrivate(from: string, msg: Extract<Body, { k: 'priv' }>): void {
+        const me = this.store.state.myId;
+        if (!msg.to.some((e) => e.id === me)) return;
+        this.takeInTurn(async () => {
+            const { room, dh } = this;
+            if (!room || !dh) return;
+            const host = this.store.state.isHost;
+            const body = await openPrivate(dh, room.addr, from, me, !host, msg);
+            if (!body || this.room !== room) return;
+            if (host) {
+                if (body.k === 'npcset') await this.npcs.onSet(from, body);
+                return;
+            }
+            this.hostDh = msg.dh;
+            if (body.k === 'npc') await this.npcs.onNpc(body);
+            else if (body.k === 'gift') void this.npcs.onGift(body);
+        });
+    }
+
     /* -------------------------------------------------------- host duties */
 
     private onHello(id: string, name: string, sid: string, color: number | undefined): void {
@@ -1320,7 +1494,11 @@ export class TableSession {
             return;
         }
         this.lastSeenAt.set(id, Date.now());
-        this.names.set(id, this.uniqueName(id, name));
+        /* Settled once per page of theirs: a name does not change under rolls
+           already in the feed because somebody else left, or because an
+           altered page asks for another. */
+        if (!this.names.has(id) || this.greeted.get(id) !== sid) this.names.set(id, this.uniqueName(id, name));
+        if (!this.firstHeard.has(id)) this.firstHeard.set(id, Date.now());
         if (color === undefined) this.colors.delete(id);
         else this.colors.set(id, color);
 
@@ -1357,10 +1535,13 @@ export class TableSession {
         someone else already has it — the GM's own above all — and then with a
         number after it. Rolls carry who rolled them as this name, so without
         it a player could roll as the GM, or as another player, and have every
-        page show it so (their own as "mine"). */
+        page show it so (their own as "mine"). Someone who has just left still
+        counts as having theirs (NAME_HOLD_MS). */
     private uniqueName(id: string, wanted: string): string {
         const taken = new Set<string>();
         for (const [other, n] of this.names) if (other !== id) taken.add(nameKey(n));
+        const since = Date.now() - NAME_HOLD_MS;
+        for (const r of this.store.state.rolls) if (r.by && r.by !== id && r.t > since) taken.add(nameKey(r.who));
         if (!taken.has(nameKey(wanted))) return wanted;
         for (let i = 2; ; i++) {
             const tag = ' (' + i + ')';
@@ -1382,6 +1563,7 @@ export class TableSession {
 
     private greetNow(): void {
         this.greetAt = Date.now();
+        void this.publish({ k: 'ver', rev: WIRE_REV });
         const rolls = this.store.state.rolls
             .filter((r) => !r.hidden)
             .slice(0, LIMITS.MAX_SYNC)
@@ -1438,14 +1620,12 @@ export class TableSession {
         const who = this.names.get(id);
         if (!who || !this.allow(id)) return;
         const r = this.store.state.rolls.find((x) => x.id === body.id);
-        /* Names are unique at the table (`uniqueName`), so the name on a roll
-           says whose it is — and still does after this page reloads. */
         /* `tyc` on the request: Take Your Chances was bought for this roll
            after it was thrown (the owner's rule), so the roll did not carry
            it. The Will is the player's to spend, as the dice count of a
            request always was theirs to say. */
         const tyc = r ? !!r.tyc || body.tyc === true : false;
-        if (!r || r.hidden || r.who !== who || !canReroll({ ...r, tyc }) || !(r.vals[body.i] < 4)) return;
+        if (!r || r.hidden || r.by !== id || !canReroll({ ...r, tyc }) || !(r.vals[body.i] < 4)) return;
         const vals = r.vals.slice();
         const was = vals[body.i];
         vals[body.i] = face(6);
@@ -1479,20 +1659,24 @@ export class TableSession {
         /* Delivered twice — a reconnect flush, or a relay hiccup. Rolling again
            would mean two different results for one request, which at a dice
            table is the worst possible failure. */
-        if (this.handledRids.has(body.rid)) return;
+        const rid = id + ':' + body.rid;
+        if (this.handledRids.has(rid)) return;
 
         if (!this.allow(id)) {
             this.notify(who + ' is rolling faster than the table can follow.');
             return;
         }
 
-        this.handledRids.add(body.rid);
+        this.handled(rid);
+        this.execute(id, body.count, body.sides, who, body.note, body.rid, false, false, extrasOf(body));
+    }
+
+    private handled(rid: string): void {
+        this.handledRids.add(rid);
         if (this.handledRids.size > 512) {
             const oldest = this.handledRids.values().next().value;
             if (oldest !== undefined) this.handledRids.delete(oldest);
         }
-
-        this.execute(body.count, body.sides, who, body.note, body.rid, false, false, extrasOf(body));
     }
 
     /** A player brings characters into the fight: one initiative roll each,
@@ -1500,7 +1684,8 @@ export class TableSession {
         die and published, then handed to the GM screen with the totals. */
     private onEnter(id: string, body: Extract<Body, { k: 'enter' }>): void {
         const who = this.names.get(id);
-        if (!who || this.handledRids.has(body.rid)) return;
+        const rid = id + ':' + body.rid;
+        if (!who || this.handledRids.has(rid)) return;
         const keys = body.chars.map((c) => c.key);
         if (!this.combat.canEnter(id, keys)) {
             this.notify(who + ' tried to join a fight, but none is open on the table.');
@@ -1510,10 +1695,10 @@ export class TableSession {
             this.notify(who + ' is rolling faster than the table can follow.');
             return;
         }
-        this.handledRids.add(body.rid);
+        this.handled(rid);
         const chars = body.chars.map((c) => {
             const name = this.combat.charName(id, c.key) || 'Character';
-            const roll = this.execute(1, 6, who, name + ' · Initiative', body.rid, false, false, { bonus: c.bonus });
+            const roll = this.execute(id, 1, 6, who, name + ' · Initiative', body.rid, false, false, { bonus: c.bonus });
             return { key: c.key, init: roll.total };
         });
         this.combat.entered(id, who, chars);
@@ -1555,6 +1740,7 @@ export class TableSession {
                 this.lastSeenAt.delete(id);
                 this.names.delete(id);
                 this.greeted.delete(id);
+                this.firstHeard.delete(id);
                 this.buckets.delete(id);
                 this.music.forget(id);
                 /* The sheets they sent go too, unless a character of theirs is
@@ -1593,7 +1779,7 @@ export class TableSession {
         player's copy never reaches here, because a player never dispatches a
         `request` to itself. */
     private execute(
-        count: number, sides: number, who: string, note: string | undefined,
+        by: string, count: number, sides: number, who: string, note: string | undefined,
         rid: string | undefined, hidden: boolean, scripted: boolean, extras: RollExtras = {},
     ): LocalRoll {
         let vals: number[];
@@ -1624,6 +1810,7 @@ export class TableSession {
             who,
             note: note || undefined,
             ...extras,
+            by,
         };
 
         this.store.update((s) => {
@@ -1665,7 +1852,7 @@ export class TableSession {
         }
 
         if (s.isHost) {
-            this.execute(count, sides, s.myName, note, undefined, s.hideMyRolls, s.scripted);
+            this.execute(s.myId, count, sides, s.myName, note, undefined, s.hideMyRolls, s.scripted);
             return;
         }
 
@@ -1762,6 +1949,8 @@ export class TableSession {
         if (this.allowed?.delete(id)) saveLock(this.store.state.lobbyId, this.allowed);
         /* Nor handed the new password at an old room's door. */
         this.dhKeys.delete(id);
+        this.builds.delete(id);
+        this.firstHeard.delete(id);
         dropFromMoved(this.store.state.lobbyId, id);
         void this.publish({ k: 'kick', id });
         this.publishRoster();
@@ -1809,10 +1998,16 @@ export class TableSession {
     async changePassword(lock: boolean): Promise<void> {
         const s = this.store.state;
         if (!s.isHost || !this.room || !this.identity || s.moving) return;
+        /* The players would never hear where the table went. */
+        if (!this.transport?.connected) {
+            this.notify('The table is not connected right now: try again once it is.');
+            return;
+        }
         const identity = this.identity;
         const { lobbyId, myId, myName } = s;
         const oldPassword = s.password;
         const oldAddr = this.room.addr;
+        const oldFiles = this.files;
         this.store.update((st) => { st.moving = true; });
         try {
             if (lock && !this.allowed) {
@@ -1832,8 +2027,15 @@ export class TableSession {
                password that leads to it: the first claim wins, and a member
                with an altered page could otherwise claim it in the moment
                between hearing the password and this page arriving there —
-               after which no map or music could be shared in that room. */
-            await new BlobChannel(next.key, next.addr, await hostUploadKey(lobbyId)).claim();
+               after which no map or music could be shared in that room. A
+               file store that does not answer must not stop the change, which
+               may be what keeps someone out: the GM is told instead. */
+            const store = new BlobChannel(next.key, next.addr, await hostUploadKey(lobbyId));
+            let claimed = await store.claim();
+            for (let i = 1; i < 3 && claimed === 'unreachable'; i++) {
+                await new Promise((r) => setTimeout(r, 700 * i));
+                claimed = await store.claim();
+            }
             if (to.length) await this.publish({ k: 'move', dh: await exportDhPublic(eph), to });
             /* Who may still be handed it at the old room's door: everyone at
                the table now, and everyone the lock lets back. */
@@ -1846,7 +2048,10 @@ export class TableSession {
             /* The move has to leave before this socket closes. */
             await new Promise((r) => setTimeout(r, 400));
             await this.begin(identity, lobbyId, password, myName, true, true);
-            this.notify('New password set. The players at the table followed; send newcomers the new invite.');
+            /* Nobody reads the old room's files any more. */
+            void oldFiles?.clear();
+            this.notify('New password set. The players at the table followed; send newcomers the new invite.'
+                + (claimed === 'ours' ? '' : ' The relay\u2019s file space did not answer: maps and music may take a while to work.'));
         } catch (e) {
             this.notify('The password could not be changed: ' + describe(e));
         } finally {
@@ -1859,7 +2064,7 @@ export class TableSession {
         for (const p of this.porters) p.stop();
         this.porters = (loadMoved(lobbyId)?.rooms ?? [])
             .filter((r) => r.password !== this.store.state.password)
-            .map((r) => new Porter(identity, lobbyId, r.password, r.until, () => this.store.state.password));
+            .map((r) => new Porter(identity, lobbyId, r.password, r.until, () => this.store.state.password, () => this.clock.wall()));
         for (const p of this.porters) void p.start();
     }
 

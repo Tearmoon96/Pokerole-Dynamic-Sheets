@@ -12,6 +12,7 @@
 
 import { FILE_MIME_RE, LIMITS } from './protocol';
 import { UNSAFE_TEXT } from './text';
+import { POISON_KEYS, safeParse } from '../lib/safeJson';
 import { MAX_COLOR } from './colors';
 import { IMAGE_RE, isCharKey, parseSlimMon, parseSlimTrainer, parseStatus } from './slim';
 import type { CharKey } from './slim';
@@ -26,15 +27,7 @@ import type {
    inert on its own, but the moment any code spreads or assigns that object into
    another one it becomes prototype pollution, and this page merges remote data
    into React state on every message. Dropped at the door instead. */
-const POISON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-/** JSON.parse with the prototype-pollution keys removed as they are read. */
-export function safeParse(text: string): unknown {
-    return JSON.parse(text, function reviver(key, value) {
-        if (POISON_KEYS.has(key)) return undefined;
-        return value;
-    });
-}
+export { safeParse };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
     return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -405,6 +398,20 @@ function driftValue(v: unknown): number | null | undefined {
     return d === null ? undefined : d;
 }
 
+/** Boxes sealed to one member each (crypto.ts `boxSeal`). */
+function boxList(raw: unknown): { id: string; c: string }[] | null {
+    if (!Array.isArray(raw) || !raw.length || raw.length > LIMITS.MAX_MEMBERS) return null;
+    const to: { id: string; c: string }[] = [];
+    for (const e of raw) {
+        if (!isRecord(e) || !exactly(e, ['id', 'c'])) return null;
+        const id = fingerprintText(e.id);
+        if (!id || to.some((x) => x.id === id)) return null;
+        if (typeof e.c !== 'string' || !/^[A-Za-z0-9_-]{40,400}$/.test(e.c)) return null;
+        to.push({ id, c: e.c });
+    }
+    return to;
+}
+
 export function parseBody(raw: unknown): Body | null {
     if (!isRecord(raw) || typeof raw.k !== 'string') return null;
 
@@ -624,9 +631,20 @@ export function parseBody(raw: unknown): Body | null {
             };
         }
         case 'npcs': {
-            if (!exactly(raw, ['k', 'ids'])) return null;
+            if (!exactly(raw, ['k', 'ids', 'only'])) return null;
             const ids = idList(raw.ids, LIMITS.MAX_NPCS);
-            return ids ? { k: 'npcs', ids } : null;
+            if (!ids) return null;
+            if (raw.only === undefined) return { k: 'npcs', ids };
+            if (!Array.isArray(raw.only) || raw.only.length > LIMITS.MAX_NPCS) return null;
+            const only: { id: string; to: string[] }[] = [];
+            for (const e of raw.only) {
+                if (!isRecord(e) || !exactly(e, ['id', 'to'])) return null;
+                const id = idText(e.id);
+                const to = memberList(e.to);
+                if (!id || !to || !ids.includes(id) || only.some((o) => o.id === id)) return null;
+                only.push({ id, to });
+            }
+            return { k: 'npcs', ids, only };
         }
         case 'npc': {
             if (!exactly(raw, ['k', 'id', 'rev', 'base', 'full', 'name', 'to', 'edit', 'order', 't', 'm'])) return null;
@@ -683,16 +701,20 @@ export function parseBody(raw: unknown): Body | null {
         }
         case 'move': {
             if (!exactly(raw, ['k', 'dh', 'to'])) return null;
-            if (!dhText(raw.dh) || !Array.isArray(raw.to) || !raw.to.length || raw.to.length > LIMITS.MAX_MEMBERS) return null;
-            const to: { id: string; c: string }[] = [];
-            for (const e of raw.to) {
-                if (!isRecord(e) || !exactly(e, ['id', 'c'])) return null;
-                const id = fingerprintText(e.id);
-                if (!id || to.some((x) => x.id === id)) return null;
-                if (typeof e.c !== 'string' || !/^[A-Za-z0-9_-]{40,400}$/.test(e.c)) return null;
-                to.push({ id, c: e.c });
-            }
-            return { k: 'move', dh: raw.dh as string, to };
+            const to = boxList(raw.to);
+            return to && dhText(raw.dh) ? { k: 'move', dh: raw.dh as string, to } : null;
+        }
+        case 'priv': {
+            if (!exactly(raw, ['k', 'dh', 'to', 'x'])) return null;
+            const to = boxList(raw.to);
+            if (!to || !dhText(raw.dh)) return null;
+            if (typeof raw.x !== 'string' || !/^[A-Za-z0-9_-]{40,24000}$/.test(raw.x)) return null;
+            return { k: 'priv', dh: raw.dh as string, to, x: raw.x };
+        }
+        case 'ver': {
+            if (!exactly(raw, ['k', 'rev'])) return null;
+            const rev = int(raw.rev, 1, 100_000);
+            return rev === null ? null : { k: 'ver', rev };
         }
         case 'giftoff': {
             if (!exactly(raw, ['k', 'oid'])) return null;

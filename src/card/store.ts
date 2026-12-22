@@ -1,5 +1,5 @@
 import { loadCardSheet, readWorking, saveCardSheet, tellStorageFull, trainerMonEntry } from './persistence';
-import { cardStorageKey } from './cardContext';
+import { WORKING_KEY, cardStorageKey } from './cardContext';
 import type { CardContext } from './cardContext';
 import type { CardSheet } from './types';
 import type { PokedexEntry } from '../data/types';
@@ -8,9 +8,10 @@ import { npcReadOnly } from '../state/npcMode';
 
 /* One mutable store behind the card, in the same shape as the trainer sheet's.
 
-   The species can change under it — evolving, mega-evolving or loading another
-   Pokémon all replace `pokemon` — so the store owns both halves and hands them
-   out together as the StatSource every calculation takes. */
+   The store owns both halves, the species and its sheet, and hands them out
+   together as the StatSource every calculation takes. The species does not
+   change under it: evolving, mega-evolving and loading another Pokémon all
+   reopen the page on the new one. */
 
 type Listener = () => void;
 
@@ -20,7 +21,9 @@ export class CardStore {
     /** The stored text of this card's sheet as this tab last read or wrote
         it: another tab's write is told apart by it no longer matching. */
     private lastRaw: string | null = null;
-    private lastDexId: string | null = null;
+    /** The whole working set as text, last time it was looked through: every
+        trainer with every Pokémon, so it is only parsed when it changed. */
+    private lastWorking: string | null = null;
 
     pokemon: PokedexEntry;
     sheet: CardSheet;
@@ -34,9 +37,13 @@ export class CardStore {
     }
 
     private remember(): void {
-        const now = this.stored();
-        this.lastRaw = now.raw;
-        this.lastDexId = now.dexId;
+        this.lastRaw = this.stored().raw;
+        this.lastWorking = this.working();
+    }
+
+    private working(): string | null {
+        if (!this.ctx.inTrainerMode) return null;
+        try { return localStorage.getItem(WORKING_KEY); } catch { return null; }
     }
 
     /** This card's sheet as storage has it now, and the species its trainer
@@ -79,15 +86,6 @@ export class CardStore {
         this.notify();
     }
 
-    /** Swap the species — evolution, mega, or loading another Pokémon. */
-    setPokemon(pokemon: PokedexEntry, sheet?: CardSheet): void {
-        if (npcReadOnly()) { this.notify(); return; }
-        this.pokemon = pokemon;
-        if (sheet) this.sheet = sheet;
-        this.save();
-        this.notify();
-    }
-
     save(): void {
         if (npcReadOnly()) return;
         if (!saveCardSheet(this.pokemon, this.ctx, this.sheet)) {
@@ -116,8 +114,11 @@ export class CardStore {
         table): the caller reopens the card on it, since saving here would put
         the old species back. */
     syncFromStorage(): string | null {
+        const working = this.working();
+        if (this.ctx.inTrainerMode && working === this.lastWorking) return null;
         const now = this.stored();
-        if (now.dexId && now.dexId !== this.lastDexId && now.dexId !== this.pokemon._id) return now.dexId;
+        if (now.dexId && now.dexId !== this.pokemon._id) return now.dexId;
+        this.lastWorking = working;
         if (now.raw === null || now.raw === this.lastRaw) return null;
         this.reload();
         return null;

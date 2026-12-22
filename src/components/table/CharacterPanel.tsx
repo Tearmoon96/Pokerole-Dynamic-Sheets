@@ -9,6 +9,7 @@
    this page otherwise never loads: it is fetched here, once, the first time the
    panel is shown, so joining a table stays instant. */
 
+import { safeParse } from '../../lib/safeJson';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTable } from '../../table/TableContext';
 import { AppDataProvider, useAppData } from '../../data/AppDataContext';
@@ -118,7 +119,7 @@ function CharacterBody() {
 
     const loadFile = async (file: File) => {
         let parsed: Record<string, unknown>;
-        try { parsed = JSON.parse(await file.text()); }
+        try { parsed = safeParse(await file.text()) as Record<string, unknown>; }
         catch { setLoadNote('That file is not a trainer .json.'); return; }
         const looksTrainer = parsed && parsed.id && parsed.stats && Array.isArray(parsed.team);
         if (!parsed || !(parsed[TRAINER_MARKER] || looksTrainer)) {

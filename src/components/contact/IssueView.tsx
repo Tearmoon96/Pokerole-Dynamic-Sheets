@@ -50,7 +50,7 @@ export function IssueView({ n, listed, account, onBack, onChanged }: {
 
     useEffect(() => {
         let live = true;
-        (async () => {
+        void (async () => {
             try {
                 const [i, c] = await Promise.all([
                     listed ? Promise.resolve(listed) : fetchIssue(n, signedToken),

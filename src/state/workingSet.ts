@@ -88,15 +88,26 @@ export function readWorkingSet(): StoredWorkingSet | null {
     in another tab would go on reading the stale copy. */
 export class WorkingSetQuotaError extends Error {}
 
+/* Each trainer's text, by the object it was made from. Every edit replaces
+   the trainer's object (SheetStore.update), so the same object is the same
+   text, and writing on a keystroke turns one trainer into text and not all of
+   them with their boxes. */
+const texts = new WeakMap<object, string>();
+function textOf(data: TrainerState): string {
+    let s = texts.get(data);
+    if (s === undefined) { s = JSON.stringify(data); texts.set(data, s); }
+    return s;
+}
+
 export function writeWorkingSet(trainers: WorkingTrainer[], active: number): void {
     try {
-        localStorage.setItem(WORKING_KEY, JSON.stringify({
-            trainers: trainers.map((t) => {
-                const saved = markOf(t);
-                return { id: t.id, name: t.data.name, fileName: t.fileName, data: t.data, ...(saved ? { saved } : {}) };
-            }),
-            active,
-        } satisfies StoredWorkingSet));
+        /* The shape of StoredWorkingSet, put together by hand for that. */
+        const list = trainers.map((t) => {
+            const saved = markOf(t);
+            const head = JSON.stringify({ id: t.id, name: t.data.name, fileName: t.fileName });
+            return head.slice(0, -1) + ',"data":' + textOf(t.data) + (saved ? ',"saved":' + JSON.stringify(saved) : '') + '}';
+        });
+        localStorage.setItem(WORKING_KEY, '{"trainers":[' + list.join(',') + '],"active":' + JSON.stringify(active) + '}');
     } catch (e) {
         console.warn('Working set not saved (storage full?)', e);
         throw new WorkingSetQuotaError('Browser storage is full');

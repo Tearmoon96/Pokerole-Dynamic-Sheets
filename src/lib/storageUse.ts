@@ -11,6 +11,7 @@
    site's stored data after a week without a visit unless the site was added
    to the Home Screen. Where the app cannot write a folder (Safari, Firefox)
    a downloaded backup is the only copy that lasts, so it is asked for. */
+import type { ToastFn } from '../components/common/Toast';
 
 /** What Chrome allowed, in characters; the others are close to it. */
 const CAPACITY_CHARS = 5_200_000;
@@ -33,12 +34,12 @@ export function storageShare(): number {
 let warned = false;
 
 /** Says once per page load that storage is nearly full, if it is. */
-export function warnIfNearlyFull(toast: (html: string) => void): void {
+export function warnIfNearlyFull(toast: ToastFn): void {
     if (warned) return;
     const share = storageShare();
     if (share < NEARLY_FULL) return;
     warned = true;
-    toast('<i class="fa-solid fa-triangle-exclamation"></i> This browser’s storage is about '
+    toast('fa-triangle-exclamation', 'This browser’s storage is about '
         + Math.min(100, Math.round(share * 100)) + '% full. Save All, then close trainers or maps you are not using.');
 }
 

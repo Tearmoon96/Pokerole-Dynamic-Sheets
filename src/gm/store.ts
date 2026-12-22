@@ -1,3 +1,4 @@
+import type { ToastFn } from '../components/common/Toast';
 import { GmQuotaError, loadGmState, readGmState, writeGmState } from './state';
 import { GM_KEY } from './constants';
 import { invalidateWorking } from './workingSet';
@@ -20,7 +21,7 @@ export class GmStore {
     /* Warned once per session: a full quota fires on every keystroke once it
        first trips, and a toast storm would bury the message it carries. */
     private quotaWarned = false;
-    onToast: ((html: string) => void) | null = null;
+    onToast: ToastFn | null = null;
 
     /* The stored text as this tab last read or wrote it. Each tab holds the
        whole board and writes the whole board, so with the GM screen open in
@@ -76,8 +77,8 @@ export class GmStore {
             this.behind = true;
             if (!this.quotaWarned) {
                 this.quotaWarned = true;
-                this.onToast?.('<i class="fa-solid fa-triangle-exclamation"></i> Browser storage is full '
-                    + '&mdash; GM screen changes are NOT being kept.');
+                this.onToast?.('fa-triangle-exclamation', 'Browser storage is full '
+                    + '— GM screen changes are NOT being kept.');
             }
         }
     }

@@ -417,6 +417,25 @@ recompute a roll's total and successes from its faces rather than trusting the
 summary — which is also why a GM's scripted roll fabricates real faces that add
 up to the intended outcome instead of asserting a number.
 
+**Clocks may be wrong.** A message is refused when it is over five minutes
+old, and that is measured on the relay's clock ([`clock.ts`](src/table/clock.ts)
+`wall()`), not on each computer's own: one set hours off used to have everything
+it sent dropped in silence. A computer more than 26 hours out is not corrected.
+
+**Pages say which build they are** (`ver`, `WIRE_REV` in protocol.ts). An older
+page drops kinds it does not know without a word, so raise `WIRE_REV` with any
+change to what goes on the wire: the GM is then told whose page is old, and a
+player on an old page gets a Reload button.
+
+**The connection, in the bar** ([`ConnectionStatus.tsx`](src/components/table/ConnectionStatus.tsx)):
+the word opens a panel with the relay, the response time, the GM (or the
+players), the interruptions, a wrong clock and old pages. It is not a
+`role="dialog"`: the tours would take it for one.
+
+**Whose roll it is** goes by the key that asked for it (`LocalRoll.by`, on the
+GM's page only), not the name on it; and a name is held for half an hour after
+its owner leaves.
+
 ### The shared map and the music
 
 Both move files too big for a socket frame, so the relay also keeps a small
@@ -569,8 +588,14 @@ to edit has their changes sent back the same way (`npcset`), and the GM's
 table writes them into the GM's working set, where the GM screen, the
 License and the cards see them — which is why the License now follows
 `storage` events. A piece edited and not yet sent is never overwritten by
-one arriving. Who sees a trainer is enforced by players' pages, not by the
-encryption: the room has one key.
+one arriving.
+
+**A trainer shared with chosen players, a gift and a player's edits are sealed
+to whoever they are for** ([`private.ts`](src/table/private.ts), kind `priv`):
+the body under a key of its own, that key sealed to each recipient's ECDH
+half. Everyone else sees that something was sent and to whom, never what. The
+pictures on such a sheet are the exception: they are in the table's files,
+under the room key.
 
 **A wild Pokémon can be given** to a player (`GmState.gifts`, `gift`): they
 pick a trainer and it goes to the first empty team slot, else a PC box
@@ -809,6 +834,17 @@ bumps it. See [`src/state/store.ts`](src/state/store.ts),
 Re-rendering the whole tree on every keystroke is well within budget — the pages
 this replaces rebuilt entire panels with `innerHTML` on each one.
 
+## Printing the sheets
+
+The card and the License print a sheet made for paper, not the page
+([`src/components/print/`](src/components/print/)). `PrintDialog` draws it into
+`#print-root`, a direct child of `<body>`, while its dialog is open or, for
+Ctrl+P, inside `beforeprint`; `styles/print/sheet.css` hides everything else in
+print. Print waits for the pictures. The title becomes the PDF's file name for as
+long as the print lasts. `PokemonPrint` is a pure function of a species and a
+sheet, which is how the License prints each team member's too.
+`.verify/print.mjs` reads the PDFs back.
+
 ## The build
 
 ```sh
@@ -837,15 +873,18 @@ so the dev server shows live sources rather than the built file sitting in
 
 ## Publishing
 
-`.github/workflows/deploy-pages.yml` runs on every push to `main`: `npm ci`,
-`npm run verify`, then `npm run deploy`, and uploads `PDS React Deploy/` as the
-Pages artifact. The repo's Pages **Source must be set to "GitHub Actions"**.
+`npm run deploy` builds and assembles `PDS React Deploy/` here, on `dev-source`;
+that folder is committed to the orphan `gh-pages` branch. The workflow there
+(`.github/workflows/deploy-pages.yml`) runs on every push to `gh-pages` and only
+uploads the committed folder as the Pages artifact: nothing is built on GitHub.
+The repo's Pages **Source must be set to "GitHub Actions"**.
 
 `scripts/make-deploy.mjs` copies by allowlist rather than copy-then-delete, so
 anything new in the develop folder is excluded until it is named. It then
 re-audits the finished folder and exits non-zero — deleting the output — if it
-finds a PDF, a trainer `.json`, anything under `Custom Images/`, or
-`app-data/build/`. A leak fails the workflow instead of reaching the web.
+finds a PDF, a trainer `.json`, anything under `Custom Images/`,
+`app-data/build/`, or a file under `vendor/` that is neither a font nor a
+style sheet. A leak fails the workflow instead of reaching the web.
 
 Two behaviours differ once hosted, both keyed off `isHostedOrigin()` in
 [`src/data/paths.ts`](src/data/paths.ts): the update check goes silent, because

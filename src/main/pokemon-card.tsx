@@ -1,3 +1,4 @@
+import '../lib/frameGuard';
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DATA_BASE } from '../data/paths';
@@ -8,6 +9,7 @@ import { DataWarning } from '../components/common/DataWarning';
 import { CardStoreProvider } from '../card/CardContext';
 import { CardStore } from '../card/store';
 import { readCardContext } from '../card/cardContext';
+import { slotSpecies } from '../card/persistence';
 import { CardApp } from '../components/card/CardApp';
 import { installTooltips } from '../lib/tooltip';
 import { initDevice } from '../lib/device';
@@ -48,8 +50,19 @@ function Root() {
                 if (!live) return;
                 const species = resolveSpecies(loaded);
                 if (!species) { setMissing(true); return; }
+                const ctx = readCardContext(species._id);
+                /* The address may be older than the trainer: a tab restored
+                   after the Pokémon evolved elsewhere. The slot decides. */
+                const held = slotSpecies(ctx);
+                if (held && held !== species._id) {
+                    if (!loaded.pokemon.some((p) => p._id === held)) { setMissing(true); return; }
+                    const q = new URLSearchParams(location.search);
+                    q.set('pokemon', held);
+                    location.replace(location.pathname + '?' + q.toString());
+                    return;
+                }
                 setData(loaded);
-                setStore(new CardStore(species, readCardContext(species._id)));
+                setStore(new CardStore(species, ctx));
                 setDataOk(await verifyAppData(loaded));
             })
             .catch(() => { if (live) setDataOk(false); });

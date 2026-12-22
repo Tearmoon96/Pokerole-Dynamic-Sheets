@@ -1,7 +1,6 @@
 import { BOX_CAPACITY, BOX_SPRITE_CYCLE } from './constants';
 import { defaultBoxes, genUid } from './defaults';
 import type { BoxEntry, MonEntry, TrainerState } from './types';
-import { escapeHtml } from '../lib/html';
 
 /* PC storage: named boxes of Pokémon this trainer owns but isn't carrying.
 
@@ -72,11 +71,11 @@ function firstBoxWithRoom(s: TrainerState): number {
 }
 
 /** What a refused move wants to say, in the same words the original used. */
-export type MoveResult = { ok: true } | { ok: false; message?: string };
+export type MoveResult = { ok: true } | { ok: false; icon?: string; message?: string };
 
 const full = (name: string): MoveResult => ({
     ok: false,
-    message: '<i class="fa-solid fa-triangle-exclamation"></i> ' + escapeHtml(name) + ' is full.',
+    icon: 'fa-triangle-exclamation', message: name + ' is full.',
 });
 
 /** Team slot -> box. `boxIdx` null means the open box, or the first with room. */
@@ -85,7 +84,7 @@ export function depositToBox(s: TrainerState, slotIdx: number, boxIdx: number | 
     if (!slot || !slot.dexId) return { ok: false };
     const target = (boxIdx == null) ? firstBoxWithRoom(s) : boxIdx;
     if (target == null || target === -1 || !s.boxes[target]) {
-        return { ok: false, message: '<i class="fa-solid fa-triangle-exclamation"></i> Every box is full.' };
+        return { ok: false, icon: 'fa-triangle-exclamation', message: 'Every box is full.' };
     }
     if (s.boxes[target].mons.length >= BOX_CAPACITY) return full(s.boxes[target].name);
 
@@ -104,7 +103,7 @@ export function withdrawFromBox(s: TrainerState, uid: string, slotIdx: number | 
     if (target == null || target === -1) {
         return {
             ok: false,
-            message: '<i class="fa-solid fa-triangle-exclamation"></i> The team is full — '
+            icon: 'fa-triangle-exclamation', message: 'The team is full — '
                 + 'drop this onto a team slot to swap instead.',
         };
     }

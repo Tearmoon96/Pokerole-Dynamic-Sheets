@@ -152,9 +152,9 @@ export function AilmentPopover() {
         if (done) {
             delete rec.cure[pop.ail];
             clearAilment(state, pop.token, pop.ail, () => store.save());
-            toast('<i class="fa-solid fa-hand-sparkles"></i> ' + escapeHtml(subject.name)
-                + ' is free of ' + escapeHtml(ail.name)
-                + ' &mdash; ' + total + ' successes in total.');
+            toast('fa-hand-sparkles', subject.name
+                + ' is free of ' + ail.name
+                + ' — ' + total + ' successes in total.');
         } else {
             rec.cure[pop.ail] = total;
         }

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { crossFor } from '../../data/paths';
 import type { CSSProperties } from 'react';
 
 /* An <img> that walks a chain of candidate URLs and, unlike FallbackImage,
@@ -47,6 +48,7 @@ export function MapSprite({ candidates, icon, color, className, style, title, sh
     }
     return (
         <img
+            crossOrigin={crossFor(current.url)}
             src={current.url}
             className={[className, current.className].filter(Boolean).join(' ')}
             style={style}

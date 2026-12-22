@@ -40,6 +40,7 @@ import { showAlert } from '../../lib/dialog';
 import { hasFileSystemAccess } from '../../lib/fileSystem';
 import { backupIsStale, daysSinceBackup, warnIfNearlyFull } from '../../lib/storageUse';
 import { useSession } from '../../state/SessionContext';
+import { TrainerPrint } from '../print/TrainerPrint';
 
 /* The four quadrants of the licence, plus the notepad under them.
 
@@ -56,6 +57,7 @@ export function LicenseApp() {
     const update = useUpdateCheck(data.version, data.repo);
     const [themeOpen, setThemeOpen] = useState(false);
     const [infoOpen, setInfoOpen] = useState(false);
+    const [printOpen, setPrintOpen] = useState(false);
     const [photoOpen, setPhotoOpen] = useState(false);
     const [pickSlot, setPickSlot] = useState<number | null>(null);
     const [spriteSlot, setSpriteSlot] = useState<number | null>(null);
@@ -114,7 +116,7 @@ export function LicenseApp() {
         const n = pending?.trainers.length || 0;
         if (!NPC_ID && !hasFileSystemAccess() && n > 0 && backupIsStale()) {
             const days = daysSinceBackup();
-            toast('<i class="fa-solid fa-download"></i> ' + (days === null
+            toast('fa-download', (days === null
                 ? 'No backup of your trainers has been downloaded from this browser yet.'
                 : 'Your last backup was ' + days + ' days ago.')
                 + ' Use the download button to keep a copy.');
@@ -139,6 +141,7 @@ export function LicenseApp() {
                     <LicenseHeader
                         onOpenTheme={() => setThemeOpen(true)}
                         onOpenInfo={() => setInfoOpen(true)}
+                        onPrint={() => setPrintOpen(true)}
                         hasUpdate={update.newer}
                         updateVersion={update.latest}
                     />
@@ -246,6 +249,7 @@ export function LicenseApp() {
             <ThemePicker open={themeOpen} onClose={() => setThemeOpen(false)} />
             <BadgePicker index={badgeIndex} onClose={() => setBadgeIndex(null)} />
             <InfoModal open={infoOpen} onClose={() => setInfoOpen(false)} update={update} />
+            <TrainerPrint open={printOpen} onClose={() => setPrintOpen(false)} />
             <TrainerPicker />
             <TeamPicker slot={pickSlot} onClose={() => setPickSlot(null)} />
             <SpriteModal slot={spriteSlot} onClose={() => setSpriteSlot(null)} />

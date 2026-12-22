@@ -28,7 +28,10 @@ import type { EvolutionTarget } from '../../card/evolution';
 import { megaEvolveSheet, megaRevertSheet } from '../../card/mega';
 import { activeMegaRules } from '../../lib/megaRules';
 import type { CardSheet } from '../../card/types';
-import { readWorking, tellStorageFull, trainerMonEntry } from '../../card/persistence';
+import { speciesMovesOf } from '../../card/moves';
+import { CardPrint } from '../print/CardPrint';
+import { PrintButton } from '../print/PrintDialog';
+import { readWorking, setSlotSpecies, tellStorageFull, trainerMonEntry } from '../../card/persistence';
 import { cardStorageKey, WORKING_KEY } from '../../card/cardContext';
 import { npcReadOnly } from '../../state/npcMode';
 import {
@@ -36,7 +39,6 @@ import {
 } from '../../card/wild';
 import { wildSheetKey } from '../../card/cardContext';
 import { readSpriteFile, spriteUploadDir } from '../../card/customSprite';
-import type { CardMove } from '../../card/moves';
 import { HomeButton } from '../common/HomeButton';
 import { GuidedTour, TourButton, useFirstTimeTour } from '../common/Tour';
 import { CARD_STEPS, CARD_TOUR_INTRO } from './tourSteps';
@@ -70,6 +72,7 @@ export function CardApp() {
     const [ailmentsOpen, setAilmentsOpen] = useState(false);
     const [weatherOpen, setWeatherOpen] = useState(false);
     const [healOpen, setHealOpen] = useState(false);
+    const [printOpen, setPrintOpen] = useState(false);
     const [abilityOpen, setAbilityOpen] = useState(false);
     const [editingMove, setEditingMove] = useState<string | null>(null);
     const [deletingMove, setDeletingMove] = useState<string | null>(null);
@@ -87,12 +90,7 @@ export function CardApp() {
     const wildFolderInput = useRef<HTMLInputElement>(null);
 
     /* The species' own learnset, resolved against the full move list once. */
-    const speciesMoves: CardMove[] = (pokemon.Moves || [])
-        .map((m) => {
-            const full = data.moves.find((x) => x.Name === m.Name);
-            return full ? ({ ...full, Learned: m.Learned } as CardMove) : null;
-        })
-        .filter((m): m is CardMove => !!m);
+    const speciesMoves = speciesMovesOf(pokemon, data.moves);
 
     /* Take (or keep) this sheet's place in the open set. Also catches up the
        species after an evolution, since the id no longer moves with it. */
@@ -136,7 +134,8 @@ export function CardApp() {
         const onStorage = (e: StorageEvent) => { if (e.storageArea === localStorage) sync(); };
         window.addEventListener('storage', onStorage);
         window.addEventListener('focus', sync);
-        const poll = window.setInterval(sync, 1000);
+        /* Hidden, there is nothing to keep fresh; focus catches up. */
+        const poll = window.setInterval(() => { if (!document.hidden) sync(); }, 1000);
         return () => {
             window.removeEventListener('storage', onStorage);
             window.removeEventListener('focus', sync);
@@ -187,6 +186,14 @@ export function CardApp() {
         gotoPokemon(targetId);
     }, [ctx, data.pokemon, gotoPokemon, pokemon._id, src]);
 
+    /** Load Pokémon: another species on this card. In a trainer's slot it is
+        put there first, or the card would go straight back to the old one. */
+    const loadSpecies = (id: string) => {
+        if (npcReadOnly()) return;
+        if (ctx.inTrainerMode && !setSlotSpecies(ctx, id)) { tellStorageFull(); return; }
+        gotoPokemon(id);
+    };
+
     /** Open a fresh wild Pokémon of this species alongside the current ones. */
     const openNewWild = useCallback(async (dexId: string) => {
         const wid = newWildId(dexId);
@@ -210,7 +217,7 @@ export function CardApp() {
            nothing to lose, and a wild pick opens a sheet of its own rather than
            replacing this one, so neither warns. */
         if (!wildPick && ctx.pokemonParam) { setPendingLoad(id); return; }
-        if (wildPick) void openNewWild(id); else gotoPokemon(id);
+        if (wildPick) void openNewWild(id); else loadSpecies(id);
     };
 
     const closeWild = async (wid: string) => {
@@ -353,6 +360,8 @@ export function CardApp() {
         </button>
     );
 
+    const toolPrint = <PrintButton key="print" onClick={() => setPrintOpen(true)} />;
+
     const toolHomebrew = (
         <button
             key="homebrew"
@@ -401,10 +410,10 @@ export function CardApp() {
     const tools = ctx.wildMode ? (
         <>
             <div className="tool-row">{toolHome}{toolTour}{toolWildSheets}{toolLoad}{toolHeal}</div>
-            <div className="tool-row">{toolTypeEff}{toolAilments}{toolWeather}{toolHomebrew}</div>
+            <div className="tool-row">{toolTypeEff}{toolAilments}{toolWeather}{toolPrint}{toolHomebrew}</div>
         </>
     ) : (
-        <>{toolHome}{toolTour}{toolTypeEff}{toolAilments}{toolWeather}{toolHeal}{toolHomebrew}{toolLoad}</>
+        <>{toolHome}{toolTour}{toolTypeEff}{toolAilments}{toolWeather}{toolHeal}{toolPrint}{toolHomebrew}{toolLoad}</>
     );
 
     return (
@@ -532,6 +541,7 @@ export function CardApp() {
             <TypeEffectivenessModal open={typeEffOpen} onClose={() => setTypeEffOpen(false)} />
             <AilmentsModal open={ailmentsOpen} onClose={() => setAilmentsOpen(false)} />
             <WeatherModal open={weatherOpen} onClose={() => setWeatherOpen(false)} />
+            {!ctx.isBlank && <CardPrint open={printOpen} onClose={() => setPrintOpen(false)} />}
             <HealModal open={healOpen} onClose={() => setHealOpen(false)} />
             <AbilityPicker open={abilityOpen} onClose={() => setAbilityOpen(false)} />
 
@@ -559,7 +569,7 @@ export function CardApp() {
             <LoadWarnModal
                 targetId={pendingLoad}
                 onCancel={() => setPendingLoad(null)}
-                onConfirm={(id) => { setPendingLoad(null); gotoPokemon(id); }}
+                onConfirm={(id) => { setPendingLoad(null); loadSpecies(id); }}
             />
 
             <EvolveChooser

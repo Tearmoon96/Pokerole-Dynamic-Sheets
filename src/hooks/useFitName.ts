@@ -34,7 +34,7 @@ export function useFitName(deps: unknown[]): void {
         // Re-fit when the viewport (and thus the card/header width) changes
         window.addEventListener('resize', fit);
         // Web-font swap changes glyph widths: re-fit once fonts are ready
-        if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+        if (document.fonts && document.fonts.ready) void document.fonts.ready.then(fit).catch(() => { /* kept as fitted */ });
         return () => window.removeEventListener('resize', fit);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, deps);

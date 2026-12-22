@@ -2,11 +2,13 @@ import { useSheetStore } from '../../state/SheetContext';
 import { useSession } from '../../state/SessionContext';
 import { HomeButton } from '../common/HomeButton';
 import { TourButton } from '../common/Tour';
+import { PrintButton } from '../print/PrintDialog';
 
 /** The licence title bar and the tool buttons along its top-right. */
-export function LicenseHeader({ onOpenTheme, onOpenInfo, hasUpdate, updateVersion }: {
+export function LicenseHeader({ onOpenTheme, onOpenInfo, onPrint, hasUpdate, updateVersion }: {
     onOpenTheme: () => void;
     onOpenInfo: () => void;
+    onPrint: () => void;
     hasUpdate: boolean;
     updateVersion?: string;
 }) {
@@ -59,6 +61,7 @@ export function LicenseHeader({ onOpenTheme, onOpenInfo, hasUpdate, updateVersio
                 >
                     <i className="fa-solid fa-download"></i>
                 </button>
+                <PrintButton onClick={onPrint} />
                 <button className="type-eff-btn" onClick={session.newTrainer} title="Open a fresh new trainer card">
                     <i className="fa-solid fa-file-circle-plus"></i>
                 </button>

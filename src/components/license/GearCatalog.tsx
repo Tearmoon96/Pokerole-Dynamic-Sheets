@@ -78,8 +78,7 @@ export function GearCatalog({ open, slotKey, onClose }: {
            can't fill both */
         const clash = equippedOnPartner(ic);
         if (clash) {
-            toast('<i class="fa-solid fa-right-left"></i> '
-                + escapeHtml(ic.n) + ' is already in the ' + clash.label + ' slot.');
+            toast('fa-right-left', ic.n + ' is already in the ' + clash.label + ' slot.');
             return;
         }
         store.update((s) => {
@@ -174,8 +173,3 @@ export function GearCatalog({ open, slotKey, onClose }: {
     );
 }
 
-function escapeHtml(str: string): string {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}

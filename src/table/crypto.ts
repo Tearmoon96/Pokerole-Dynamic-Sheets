@@ -243,6 +243,40 @@ export async function boxOpen(mine: CryptoKey, theirs: string, info: string, wir
     }
 }
 
+/* A text under a key of its own, for a message only some may read
+   (private.ts): the key is random, used once, and reaches each recipient in a
+   box of theirs. */
+
+export function randomKeyText(): string {
+    return toB64u(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+function onceKey(key: string, use: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
+    return crypto.subtle.importKey('raw', fromB64u(key), { name: 'AES-GCM' }, false, [use]);
+}
+
+export async function sealText(key: string, aad: string, text: string): Promise<string> {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, additionalData: utf8(DOMAIN + '|once|' + aad) }, await onceKey(key, 'encrypt'), utf8(text)));
+    const out = new Uint8Array(12 + ct.length);
+    out.set(iv, 0);
+    out.set(ct, 12);
+    return toB64u(out);
+}
+
+export async function openText(key: string, aad: string, wire: string): Promise<string | null> {
+    try {
+        const raw = fromB64u(wire);
+        if (raw.length < 12 + 16) return null;
+        return fromUtf8(await crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: utf8(DOMAIN + '|once|' + aad) },
+            await onceKey(key, 'decrypt'), raw.slice(12)));
+    } catch {
+        return null;
+    }
+}
+
 /** WebCrypto is only present in a secure context. Localhost and https qualify;
     a page served over plain http from another machine does not, and saying so
     up front beats an undefined-property crash three screens later. */

@@ -34,8 +34,7 @@ function BagColumn({ bagKey, label }: { bagKey: BagKey; label: string }) {
            the homebrew the database doesn't know, but a name lifted straight out
            of the gear catalogue is trainer equipment and belongs in a slot. */
         if (!gear.findItem(clean) && gear.gearOnlyKeys.has(itemIdentityKey(clean))) {
-            toast('<i class="fa-solid fa-shield-halved"></i> '
-                + escapeHtml(clean) + ' is trainer gear — equip it from the Equipment window.');
+            toast('fa-shield-halved', clean + ' is trainer gear — equip it from the Equipment window.');
             setQuery('');
             setOpen(false);
             return;
@@ -158,11 +157,6 @@ function BagColumn({ bagKey, label }: { bagKey: BagKey; label: string }) {
     );
 }
 
-function escapeHtml(str: string): string {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}
 
 export function BagColumns() {
     return (

@@ -1,3 +1,4 @@
+import { safeParse } from '../lib/safeJson';
 import { TERRAIN_BY_SLUG, TERRAINS } from './terrain';
 import { LANDMARK_BY_SLUG, LANDMARKS } from './landmarks';
 import { MAP_STYLES, PATH_KINDS } from './styles';
@@ -135,7 +136,7 @@ export function looseJson(src: string): unknown {
             i++;
         }
     }
-    return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+    return safeParse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 
 /* ------------------------------------------------------------ the words */

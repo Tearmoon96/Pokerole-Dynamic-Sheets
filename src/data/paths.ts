@@ -17,6 +17,15 @@ export const IMG_BASE = DATA_BASE + 'images/';
 /** GitHub-raw fallback for any sprite that is not bundled locally. Absolute on purpose. */
 export const GITHUB_RAW = 'https://raw.githubusercontent.com/Willowlark/Pokerole-Data/master';
 
+/** For an <img>'s `crossOrigin`: a picture from GitHub is asked for in the way
+    that lets the service worker see it arrived whole. Asked for plainly the
+    answer is sealed, a failure looks like a success, and the browser counts
+    each one kept as several megabytes. Never on a local one: a page opened
+    from the disk may not load those with it. */
+export function crossFor(url: string | undefined): 'anonymous' | undefined {
+    return url?.startsWith(GITHUB_RAW) ? 'anonymous' : undefined;
+}
+
 /* The data bundles read a bare `DATA_BASE` off the global scope, so it has to
    be there before the first one is injected. */
 window.DATA_BASE = DATA_BASE;

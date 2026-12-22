@@ -12,6 +12,8 @@ export interface TransportHandlers {
     onStatus: (status: TransportStatus, detail: string) => void;
     /** The relay's answer to a clock ping — see clock.ts. */
     onClock?: (text: string) => void;
+    /** When the next try is due (epoch ms), 0 once one is under way. */
+    onRetry?: (at: number) => void;
 }
 
 /** The plaintext prefix of a clock frame. Never a valid sealed envelope,
@@ -36,11 +38,24 @@ export class RelayTransport {
 
     start(): void {
         this.stopped = false;
+        window.addEventListener('online', this.retryNow);
         this.open();
     }
 
+    /** Tries again at once instead of at the end of the wait: someone asked,
+        or the device found a network. Nothing while a socket is open or
+        opening, or after the relay closed it for good. */
+    retryNow = (): void => {
+        if (this.stopped || this.ws || this.timer === null) return;
+        clearTimeout(this.timer);
+        this.timer = null;
+        this.delay = FIRST_DELAY_MS;
+        this.open();
+    };
+
     stop(): void {
         this.stopped = true;
+        window.removeEventListener('online', this.retryNow);
         if (this.timer !== null) {
             clearTimeout(this.timer);
             this.timer = null;
@@ -73,6 +88,7 @@ export class RelayTransport {
 
     private open(): void {
         if (this.stopped) return;
+        this.handlers.onRetry?.(0);
         this.handlers.onStatus('connecting', '');
 
         let ws: WebSocket;
@@ -129,6 +145,7 @@ export class RelayTransport {
         const jitter = 0.75 + Math.random() * 0.5;
         const wait = Math.round(this.delay * jitter);
         this.delay = Math.min(MAX_DELAY_MS, this.delay * GROWTH);
+        this.handlers.onRetry?.(Date.now() + wait);
         this.timer = window.setTimeout(() => {
             this.timer = null;
             this.open();

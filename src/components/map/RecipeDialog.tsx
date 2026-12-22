@@ -40,9 +40,6 @@ function readDraft(): Partial<Draft> {
     } catch { return {}; }
 }
 
-function escapeHtml(s: string): string {
-    return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-}
 
 function download(text: string, name: string): void {
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
@@ -91,10 +88,10 @@ export function RecipeDialog({ open, onClose }: { open: boolean; onClose: () => 
         if (mode === 'new') {
             const made = buildNewMap(recipe);
             store.addMap(made);
-            toast('<i class="fa-solid fa-scroll"></i> Built ' + escapeHtml(made.name) + '.');
+            toast('fa-scroll', 'Built ' + made.name + '.');
         } else {
             store.edit((d) => applyRecipe(d, recipe));
-            toast('<i class="fa-solid fa-scroll"></i> Drawn onto this map. Undo takes it back off.');
+            toast('fa-scroll', 'Drawn onto this map. Undo takes it back off.');
         }
         setReply('');
         onClose();

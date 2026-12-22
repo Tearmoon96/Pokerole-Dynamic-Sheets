@@ -1,3 +1,4 @@
+import { safeParse } from '../lib/safeJson';
 import { openWildFiles, stashWildSheet, wildUrl } from './wild';
 import type { WildPayload } from './wild';
 import { showAlert } from '../lib/dialog';
@@ -10,7 +11,7 @@ import { showAlert } from '../lib/dialog';
 /** One wild-Pokémon JSON, as exported from a card. */
 export async function importOneWildFile(file: File): Promise<void> {
     let data: WildPayload;
-    try { data = JSON.parse(await file.text()); }
+    try { data = safeParse(await file.text()) as WildPayload; }
     catch { void showAlert('That file is not valid JSON.', { title: 'Cannot open that file', icon: 'fa-file-circle-xmark' }); return; }
 
     const wid = await stashWildSheet(data, file.name);

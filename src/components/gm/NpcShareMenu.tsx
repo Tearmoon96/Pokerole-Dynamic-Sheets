@@ -165,8 +165,9 @@ export function NpcShareMenu({ trainerId, name }: { trainerId: string; name: str
                             )}
                             <p className="tsm-note">
                                 Players see the whole sheet and its team, read only unless Edits is on.
-                                PC boxes and bookmarks stay yours. Everyone at the table receives what is sent,
-                                so a page someone modified could still read a sheet not chosen for them.
+                                PC boxes and bookmarks stay yours. With Chosen players, only the pages of the
+                                players ticked here can read it. The pictures on it are the exception: they are
+                                kept with the table’s files, which everyone at the table may read.
                             </p>
                         </>
                     )}

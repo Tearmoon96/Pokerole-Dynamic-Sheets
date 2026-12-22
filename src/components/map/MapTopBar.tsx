@@ -18,9 +18,6 @@ import { KIND_ICON } from '../../map/world';
 
 /* The bar across the top: which map, how it is drawn, and its file. */
 
-function escapeHtml(s: string): string {
-    return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-}
 
 export function MapTopBar({ onMaps, onSprites, onHotkeys, onRecipe, tableLink }: {
     onMaps: () => void; onSprites: () => void; onHotkeys: () => void; onRecipe: () => void;
@@ -40,7 +37,8 @@ export function MapTopBar({ onMaps, onSprites, onHotkeys, onRecipe, tableLink }:
         let live = true;
         setHandle(null);
         setStatus({ text: '', warn: false });
-        readMapHandle(doc.id).then((h) => { if (live && h) setHandle(h); });
+        void readMapHandle(doc.id).then((h) => { if (live && h) setHandle(h); })
+            .catch(() => { /* no remembered file: Save asks for one */ });
         return () => { live = false; };
     }, [doc.id]);
 
@@ -105,7 +103,7 @@ export function MapTopBar({ onMaps, onSprites, onHotkeys, onRecipe, tableLink }:
         store.importMap(parsed);
         if (h) await rememberMapHandle(parsed.id, h);
         else await forgetMapHandle(parsed.id);
-        toast('<i class="fa-solid fa-folder-open"></i> Opened ' + escapeHtml(name) + '.');
+        toast('fa-folder-open', 'Opened ' + name + '.');
     };
 
     const open = async () => {
@@ -117,7 +115,7 @@ export function MapTopBar({ onMaps, onSprites, onHotkeys, onRecipe, tableLink }:
             });
         } catch { return; }
         const parsed = await parseMapFile(await (await h.getFile()).text());
-        if (!parsed) { toast('<i class="fa-solid fa-triangle-exclamation"></i> That is not a map file.'); return; }
+        if (!parsed) { toast('fa-triangle-exclamation', 'That is not a map file.'); return; }
         await accept(parsed, h.name, h);
     };
 
@@ -194,7 +192,7 @@ export function MapTopBar({ onMaps, onSprites, onHotkeys, onRecipe, tableLink }:
                     e.currentTarget.value = '';
                     if (!file) return;
                     const parsed = await parseMapFile(await file.text());
-                    if (!parsed) { toast('<i class="fa-solid fa-triangle-exclamation"></i> That is not a map file.'); return; }
+                    if (!parsed) { toast('fa-triangle-exclamation', 'That is not a map file.'); return; }
                     await accept(parsed, file.name, null);
                 }}
             />

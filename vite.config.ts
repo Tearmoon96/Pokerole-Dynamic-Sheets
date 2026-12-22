@@ -79,31 +79,52 @@ function devPageAliases(pages: string[]) {
 
 
 /* A Content-Security-Policy for every built page, as a <meta> (GitHub Pages
-   sends no headers of our own). Scripts only: the page's own files, the
-   inline DATA_BASE line by its hash, and on the table YouTube's player API.
-   No 'unsafe-inline', so markup that slips into a toast or a popover cannot
-   run an `onerror=` or a <script> of its own — the box-name XSS would have
-   stopped there. Images, media, fonts and connections are left open: the
-   sheets draw sprites from GitHub, the table talks to the relay, and a
-   policy there would guard little and break much.
+   sends no headers of our own). Everything a page may load is named; the rest
+   does not load.
+
+   Scripts: the page's own files and the inline DATA_BASE line by its hash. No
+   'unsafe-inline', so markup that slips into a popover cannot run an
+   `onerror=` or a <script> of its own — the box-name XSS would have stopped
+   there. Nobody else's script runs on any page, YouTube's included: the table
+   drives its player by messages (src/table/music/outputs.ts).
+
+   Pictures and connections: a page someone's file or somebody at the table
+   managed to upset still cannot send what it holds anywhere but here, the
+   relay and GitHub. The Contact Center shows posts, whose pictures may be
+   anywhere on the web, so there any https picture loads.
+
+   localhost is where `wrangler dev` stands in for the relay (relay.ts). Kept
+   in the published pages: the harnesses test the very files that go out, and
+   a server on the reader's own machine is no way out of it.
+
+   `frame-ancestors` does nothing in a <meta>; src/lib/frameGuard.ts is that.
 
    Inline scripts are hashed as built, so editing the DATA_BASE line in a
    built page blocks it — the app then falls back to 'app-data/', which is
    what the line says anyway. `npm run dev` gets no policy: Vite's dev server
    injects inline scripts of its own. */
-/* YouTube's player, by its two paths and not the whole of www.youtube.com:
-   `iframe_api` is the loader the page asks for, and it fetches the player
-   itself from under `/s/player/`. A whole large site in a script policy is
-   only as tight as that site's loosest endpoint. */
-const PAGE_SCRIPT_SOURCES: Record<string, string[]> = {
-    'rolling-table': ['https://www.youtube.com/iframe_api', 'https://www.youtube.com/s/player/'],
+const LOCAL_TEST = 'http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*';
+const RELAY = 'pokerole-rolling-table.tearmoon96.workers.dev';
+const PAGE_CONNECT: Record<string, string> = {
+    'rolling-table': `https://${RELAY} wss://${RELAY} https://www.youtube.com/oembed https://www.youtube-nocookie.com/generate_204 ${LOCAL_TEST}`,
+    'contact-center': `https://pokerole-contact.tearmoon96.workers.dev ${LOCAL_TEST}`,
 };
+const PAGE_FRAMES: Record<string, string> = { 'rolling-table': 'https://www.youtube-nocookie.com' };
 
 function withCsp(html: string, page: string): string {
     const hashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)]
         .map((m) => "'sha256-" + createHash('sha256').update(m[1]).digest('base64') + "'");
     const policy = [
-        "script-src 'self' " + [...hashes, ...(PAGE_SCRIPT_SOURCES[page] ?? [])].join(' '),
+        "default-src 'self'",
+        ["script-src 'self'", ...hashes].join(' '),
+        /* React writes style attributes through the DOM, which needs nothing;
+           the reference texts and the landing page carry inline ones. */
+        "style-src 'self' 'unsafe-inline'",
+        "font-src 'self'",
+        "img-src 'self' data: blob: " + (page === 'contact-center' ? 'https:' : 'https://raw.githubusercontent.com'),
+        "media-src 'self' data: blob:",
+        "connect-src 'self' https://api.github.com" + (PAGE_CONNECT[page] ? ' ' + PAGE_CONNECT[page] : ''),
+        "frame-src " + (PAGE_FRAMES[page] ?? "'none'"),
         "base-uri 'none'",
         /* No plugin content anywhere, and a form injected into a page could
            only ever post back to the site. */
@@ -113,6 +134,14 @@ function withCsp(html: string, page: string): string {
     const meta = '<meta http-equiv="Content-Security-Policy" content="' + policy.trim() + '">';
     /* Right after the charset: a policy covers only what comes after it. */
     return html.replace(/(<meta charset="UTF-8">)/i, '$1\n    ' + meta);
+}
+
+/** The fonts only the World Builder's labels use: 1.3 MB that every other
+    visitor would otherwise download with the app. */
+function labelFonts(root: string): string[] {
+    const files = (css: string) => [...readFileSync(join(root, 'public/vendor/fonts', css), 'utf8').matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
+    const ui = new Set(files('ui.css'));
+    return [...new Set(files('map.css'))].filter((f) => !ui.has(f)).map((f) => 'vendor/fonts/' + f);
 }
 
 export const PAGES = ['trainer-license', 'pokemon-card', 'gm-screen', 'rolling-table', 'map-maker', 'contact-center'];
@@ -162,7 +191,7 @@ export default defineConfig(({ command }) => {
                     /* Precache the shell only. The sprite library is far too large to
                        precache and is filled in on demand by the runtime rules below. */
                     globPatterns: ['**/*.{js,css,html,svg,woff2}'],
-                    globIgnores: ['**/app-data/**', '**/node_modules/**'],
+                    globIgnores: ['**/app-data/**', '**/node_modules/**', ...labelFonts(root)],
                     maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
                     navigateFallback: null,
                     runtimeCaching: [
@@ -195,36 +224,29 @@ export default defineConfig(({ command }) => {
                             },
                         },
                         {
-                            /* The GitHub-raw fallback for any sprite not bundled locally. */
+                            /* The GitHub-raw fallback for any sprite not bundled
+                               locally. Asked for with CORS (data/paths.ts
+                               `crossFor`) and kept only when it really came: a
+                               sealed answer (status 0) may be an error page,
+                               and Chrome counts each as about 7 MB of the
+                               site's storage. A new name, since a sealed copy
+                               in the old cache would fail those requests. */
                             urlPattern: /^https:\/\/raw\.githubusercontent\.com\/.*/,
                             handler: 'CacheFirst',
                             options: {
-                                cacheName: 'pokerole-remote-sprites',
+                                cacheName: 'pokerole-remote-sprites-cors',
                                 expiration: { maxEntries: 2000, maxAgeSeconds: 60 * 60 * 24 * 180 },
-                                cacheableResponse: { statuses: [0, 200] },
+                                cacheableResponse: { statuses: [200] },
                             },
                         },
                         {
-                            urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/,
+                            /* The World Builder's label faces, kept as they are
+                               used. The interface's own are precached above. */
+                            urlPattern: /\/vendor\/fonts\/.*\.woff2$/,
                             handler: 'CacheFirst',
                             options: {
-                                cacheName: 'pokerole-fonts',
-                                expiration: { maxEntries: 32, maxAgeSeconds: 60 * 60 * 24 * 365 },
-                                cacheableResponse: { statuses: [0, 200] },
-                            },
-                        },
-                        {
-                            /* FontAwesome. The stylesheet carries an integrity
-                               hash, so it is fetched with CORS and only a real
-                               200 may be kept: an opaque copy (status 0), which
-                               the old 'pokerole-cdn' cache holds from before,
-                               fails the check and every icon would go. Hence
-                               the new cache name too. */
-                            urlPattern: /^https:\/\/cdnjs\.cloudflare\.com\/.*/,
-                            handler: 'CacheFirst',
-                            options: {
-                                cacheName: 'pokerole-cdn-cors',
-                                expiration: { maxEntries: 64, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                                cacheName: 'pokerole-label-fonts',
+                                expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 365 },
                                 cacheableResponse: { statuses: [200] },
                             },
                         },

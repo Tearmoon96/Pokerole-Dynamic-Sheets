@@ -95,55 +95,142 @@ export class FileOutput implements Output {
 
 /* ------------------------------------------------------------- YouTube */
 
-/* The IFrame API, typed for exactly what is used here. */
-interface YtPlayer {
-    cueVideoById(id: string): void;
-    loadVideoById(id: string, start?: number): void;
-    playVideo(): void;
-    pauseVideo(): void;
-    seekTo(t: number, allowSeekAhead: boolean): void;
-    getCurrentTime(): number;
-    getDuration(): number;
-    getPlayerState(): number;
-    getVideoUrl(): string;
-    setVolume(v: number): void;
-    destroy(): void;
-}
+/* YouTube is driven by messages to its own frame, never by its script.
 
-interface YtNamespace {
-    Player: new (el: HTMLElement, opts: Record<string, unknown>) => YtPlayer;
-}
+   The documented way loads `www.youtube.com/iframe_api` into the page, and
+   that script then runs with everything this page has: the table's password,
+   the signing keys, the player's sheets. All it does with them is build the
+   <iframe> and post the messages below to it, so this does that itself. The
+   frame is on another origin and can reach nothing here; the only thing taken
+   from it is the handful of numbers read in `onMessage`. */
+const YT_ORIGIN = 'https://www.youtube-nocookie.com';
 
-declare global {
-    interface Window {
-        YT?: YtNamespace;
-        onYouTubeIframeAPIReady?: () => void;
-    }
-}
+let reachable: Promise<void> | null = null;
+let reached = false;
 
-let api: Promise<YtNamespace> | null = null;
-
-/** Loads YouTube's player API once, the first time a deck needs it. */
-export function loadYouTube(): Promise<YtNamespace> {
-    if (window.YT?.Player) return Promise.resolve(window.YT);
-    if (api) return api;
-    api = new Promise<YtNamespace>((resolve, reject) => {
-        const prev = window.onYouTubeIframeAPIReady;
-        window.onYouTubeIframeAPIReady = () => {
-            prev?.();
-            if (window.YT?.Player) resolve(window.YT);
-        };
-        const s = document.createElement('script');
-        s.src = 'https://www.youtube.com/iframe_api';
-        s.async = true;
-        s.onerror = () => { api = null; reject(new Error('YouTube could not be reached.')); };
-        document.head.appendChild(s);
-    });
-    return api;
+/** Finds out once whether YouTube answers from this browser. */
+export function loadYouTube(): Promise<void> {
+    reachable ??= fetch(YT_ORIGIN + '/generate_204', { mode: 'no-cors', cache: 'no-store', credentials: 'omit' })
+        .then(() => { reached = true; }, () => {
+            reachable = null;
+            throw new Error('YouTube could not be reached.');
+        });
+    return reachable;
 }
 
 export function youTubeReady(): boolean {
-    return !!window.YT?.Player;
+    return reached;
+}
+
+interface YtPlayerEvents {
+    onReady(): void;
+    onState(state: number): void;
+    onError(code: number): void;
+}
+
+/** One YouTube frame and what it last said about itself. */
+class YtPlayer {
+    readonly frame: HTMLIFrameElement;
+    private info = { time: 0, at: 0, duration: 0, state: -1, url: '' };
+    private ready = false;
+    private greeting: number;
+
+    constructor(box: HTMLElement, video: string, private on: YtPlayerEvents) {
+        const q = new URLSearchParams({
+            enablejsapi: '1', origin: location.origin, controls: '0', disablekb: '1',
+            playsinline: '1', rel: '0', iv_load_policy: '3',
+        });
+        this.frame = document.createElement('iframe');
+        this.frame.width = '192';
+        this.frame.height = '108';
+        this.frame.tabIndex = -1;
+        this.frame.title = 'YouTube';
+        this.frame.allow = 'autoplay; encrypted-media';
+        this.frame.referrerPolicy = 'strict-origin-when-cross-origin';
+        this.frame.src = YT_ORIGIN + '/embed/' + encodeURIComponent(video) + '?' + q;
+        window.addEventListener('message', this.onMessage);
+        /* The frame answers nothing until it has heard this, and it can only
+           hear it once its own page is up: said until it answers. */
+        this.greeting = window.setInterval(() => this.post({ event: 'listening' }), 250);
+        box.replaceChildren(this.frame);
+    }
+
+    private post(msg: Record<string, unknown>): void {
+        this.frame.contentWindow?.postMessage(JSON.stringify({ ...msg, id: 1, channel: 'widget' }), YT_ORIGIN);
+    }
+
+    private command(func: string, ...args: unknown[]): void {
+        this.post({ event: 'command', func, args });
+    }
+
+    private onMessage = (e: MessageEvent): void => {
+        if (e.source !== this.frame.contentWindow || e.origin !== YT_ORIGIN || typeof e.data !== 'string') return;
+        let m: { event?: unknown; info?: unknown };
+        try { m = JSON.parse(e.data); } catch { return; }
+        if (!m || typeof m !== 'object') return;
+        if (!this.ready) {
+            this.ready = true;
+            clearInterval(this.greeting);
+            this.command('addEventListener', 'onStateChange');
+            this.command('addEventListener', 'onError');
+            this.on.onReady();
+        }
+        if (m.event === 'onError') { this.on.onError(Number(m.info)); return; }
+        if (m.event === 'onStateChange') { this.setState(m.info); return; }
+        const i = m.info as Record<string, unknown> | null;
+        if ((m.event !== 'infoDelivery' && m.event !== 'initialDelivery') || !i || typeof i !== 'object') return;
+        if (typeof i.currentTime === 'number') {
+            this.info.time = i.currentTime;
+            /* When it read its clock, in epoch seconds: the message itself
+               may have waited behind a busy page. */
+            const at = i.currentTimeLastUpdated_;
+            this.info.at = typeof at === 'number' && Math.abs(Date.now() - at * 1000) < 5000 ? at * 1000 : Date.now();
+        }
+        if (typeof i.duration === 'number') this.info.duration = i.duration;
+        if (typeof i.videoUrl === 'string') this.info.url = i.videoUrl;
+        if (i.playerState !== undefined) this.setState(i.playerState);
+    };
+
+    private setState(v: unknown): void {
+        if (typeof v !== 'number' || v === this.info.state) return;
+        /* Carried up to now before it stops or starts running on. */
+        this.info.time = this.getCurrentTime();
+        this.info.at = Date.now();
+        this.info.state = v;
+        this.on.onState(v);
+    }
+
+    /** Between two reports, a playing video has moved on by itself. */
+    getCurrentTime(): number {
+        const { time, at, state, duration } = this.info;
+        if (state !== 1) return time;
+        const t = time + Math.max(0, Date.now() - at) / 1000;
+        return duration > 0 ? Math.min(duration, t) : t;
+    }
+
+    getDuration(): number { return this.info.duration; }
+    getPlayerState(): number { return this.info.state; }
+    getVideoUrl(): string { return this.info.url; }
+
+    playVideo(): void { this.command('playVideo'); }
+    pauseVideo(): void { this.command('pauseVideo'); }
+    setVolume(v: number): void { this.command('setVolume', v); }
+    seekTo(t: number): void {
+        this.info.time = t;
+        this.info.at = Date.now();
+        this.command('seekTo', t, true);
+    }
+
+    cueVideoById(id: string): void {
+        this.info = { ...this.info, time: 0, at: Date.now(), duration: 0, url: '' };
+        this.command('cueVideoById', id);
+    }
+
+    destroy(): void {
+        clearInterval(this.greeting);
+        window.removeEventListener('message', this.onMessage);
+        this.frame.remove();
+    }
 }
 
 /** Accepts a bare id or any of YouTube's link shapes. */
@@ -208,7 +295,6 @@ export class YtOutput implements Output {
         this.box = document.createElement('div');
         this.box.className = 'yt-box';
         this.box.dataset.deck = label;
-        this.box.append(document.createElement('div'));
         this.box.hidden = true;
         dock().appendChild(this.box);
     }
@@ -224,32 +310,20 @@ export class YtOutput implements Output {
             return;
         }
         if (this.player) return;
-        void loadYouTube().then((YT) => {
-            if (this.player || !this.video) return;
-            const slot = this.box.lastElementChild as HTMLElement;
-            this.madeWith = this.video;
-            this.player = new YT.Player(slot, {
-                host: 'https://www.youtube-nocookie.com',
-                videoId: this.video,
-                width: 192,
-                height: 108,
-                playerVars: { controls: 0, disablekb: 1, playsinline: 1, rel: 0, iv_load_policy: 3, origin: location.origin },
-                events: {
-                    onReady: () => {
-                        this.playerReady = true;
-                        this.player?.setVolume(this.wantVolume);
-                        if (this.video && this.video !== this.madeWith) { this.state = -1; this.player?.cueVideoById(this.video); }
-                        this.box.querySelector('iframe')?.setAttribute('tabindex', '-1');
-                    },
-                    onStateChange: (e: { data: number }) => {
-                        this.state = e.data;
-                        /* Ended on a looping deck: round again. */
-                        if (e.data === 0 && this.loop) { this.player?.seekTo(0, true); this.player?.playVideo(); }
-                    },
-                    onError: (e: { data: number }) => { this.error = YT_ERRORS[e.data] ?? 'YouTube could not play that video.'; },
-                },
-            });
-        }).catch((e) => { this.error = e instanceof Error ? e.message : 'YouTube could not be reached.'; });
+        this.madeWith = src;
+        this.player = new YtPlayer(this.box, src, {
+            onReady: () => {
+                this.playerReady = true;
+                this.player?.setVolume(this.wantVolume);
+                if (this.video && this.video !== this.madeWith) { this.state = -1; this.player?.cueVideoById(this.video); }
+            },
+            onState: (state) => {
+                this.state = state;
+                /* Ended on a looping deck: round again. */
+                if (state === 0 && this.loop) { this.player?.seekTo(0); this.player?.playVideo(); }
+            },
+            onError: (code) => { this.error = YT_ERRORS[code] ?? 'YouTube could not play that video.'; },
+        });
     }
 
     unload(): void {
@@ -265,7 +339,7 @@ export class YtOutput implements Output {
 
     seek(t: number): void {
         if (!this.player || !this.playerReady) return;
-        this.player.seekTo(Math.max(0, t), true);
+        this.player.seekTo(Math.max(0, t));
         this.seekUntil = performance.now() + 700;
     }
 
@@ -293,13 +367,14 @@ export class YtOutput implements Output {
         sending the event. */
     get settledInfo(): boolean {
         if (!this.player || !this.playerReady) return false;
-        try { const s = this.player.getPlayerState(); return s === 1 || s === 5; } catch { return false; }
+        const s = this.player.getPlayerState();
+        return s === 1 || s === 5;
     }
 
     /** The id of the video the player really holds — not the one asked for. */
     loadedId(): string {
         if (!this.player || !this.playerReady) return '';
-        try { return parseYouTube(this.player.getVideoUrl() || '') ?? ''; } catch { return ''; }
+        return parseYouTube(this.player.getVideoUrl()) ?? '';
     }
 
     get duration(): number {
@@ -318,7 +393,7 @@ export class YtOutput implements Output {
     setLoop(loop: boolean): void { this.loop = loop; }
 
     destroy(): void {
-        try { this.player?.destroy(); } catch { /* already gone */ }
+        this.player?.destroy();
         this.player = null;
         this.box.remove();
     }

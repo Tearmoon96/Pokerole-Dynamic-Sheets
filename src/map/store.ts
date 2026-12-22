@@ -1,3 +1,4 @@
+import type { ToastFn } from '../components/common/Toast';
 import { createDoc, normalizeDoc } from './doc';
 import { createChild, doorOf, linkedDoc } from './world';
 import { groupOf, groupsFor, itemOf } from './world/catalog';
@@ -225,7 +226,7 @@ export class MapStore {
         this.setUi({ brushes: { ...this.ui.brushes, [slot]: { ...this.ui.brushes[slot], ...patch } } });
     }
 
-    onToast: ((html: string) => void) | null = null;
+    onToast: ToastFn | null = null;
 
     constructor() {
         const saved = loadSaved();
@@ -581,8 +582,8 @@ export class MapStore {
             if (!(e instanceof MapQuotaError)) throw e;
             if (!this.quotaWarned) {
                 this.quotaWarned = true;
-                this.onToast?.('<i class="fa-solid fa-triangle-exclamation"></i> Browser storage is full '
-                    + '&mdash; map changes are NOT being kept. Save the map to a file.');
+                this.onToast?.('fa-triangle-exclamation', 'Browser storage is full '
+                    + '— map changes are NOT being kept. Save the map to a file.');
             }
         }
     }

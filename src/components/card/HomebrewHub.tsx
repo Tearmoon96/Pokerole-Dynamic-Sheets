@@ -1,3 +1,4 @@
+import { safeParse } from '../../lib/safeJson';
 import { useEffect, useRef, useState } from 'react';
 import { Modal, ModalClose } from '../common/Modal';
 import { TileSprite } from '../common/TileSprite';
@@ -119,7 +120,7 @@ export function HomebrewHub({ open, current, inTrainer, openAfterCreate, onClose
         let adopted = 0, found = 0, bad = 0;
         for (const f of files) {
             try {
-                const parsed = JSON.parse(await f.text());
+                const parsed = safeParse(await f.text()) as Record<string, unknown>;
                 const defs = parsed && parsed[HOMEBREW_FIELD];
                 if (!Array.isArray(defs) || !defs.length) { bad++; continue; }
                 found += defs.length;

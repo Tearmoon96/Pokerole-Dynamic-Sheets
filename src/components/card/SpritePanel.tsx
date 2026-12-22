@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useCard } from '../../card/CardContext';
 import { useAppData } from '../../data/AppDataContext';
-import { GITHUB_RAW, IMG_BASE } from '../../data/paths';
+import { GITHUB_RAW, IMG_BASE, crossFor } from '../../data/paths';
 import { SPRITE_SET_BLOCKED } from '../../state/constants';
 import { readCustomImage } from '../../lib/fileSystem';
 import { MegaStoneIcon, megaStoneOf } from '../common/MonName';
@@ -85,7 +85,8 @@ export function SpritePanel({ onUpload }: { onUpload: () => void }) {
         setFullRes(null);
         if (!showingCustom || !sheet.customImageFile) return;
         let live = true;
-        readCustomImage('Pokemons', sheet.customImageFile).then((url) => { if (live && url) setFullRes(url); });
+        void readCustomImage('Pokemons', sheet.customImageFile).then((url) => { if (live && url) setFullRes(url); })
+            .catch(() => { /* not readable: the copy in the sheet stays */ });
         return () => { live = false; };
     }, [showingCustom, sheet.customImageFile]);
 
@@ -216,6 +217,7 @@ export function SpritePanel({ onUpload }: { onUpload: () => void }) {
                     id="poke-sprite"
                     className="pokemon-sprite"
                     alt={pokemon.Name + ' Sprite'}
+                    crossOrigin={crossFor(src)}
                     src={src}
                     style={spriteStyle}
                     onError={() => { if (!showingCustom) setFellBack(true); }}

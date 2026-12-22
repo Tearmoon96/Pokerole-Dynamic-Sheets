@@ -7,7 +7,7 @@ import { extname, join, normalize } from 'node:path';
 const ROOT = process.argv[2];
 const PORT = Number(process.argv[3] || 8099);
 const MIME = {
-    '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css',
+    '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2',
     '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg',
     '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp',
     '.webmanifest': 'application/manifest+json',

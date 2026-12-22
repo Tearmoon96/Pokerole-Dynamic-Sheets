@@ -50,7 +50,53 @@
     white-space: nowrap;
 }
 
+/* The words open the panel with the details. */
+button.conn {
+    padding: 0.3rem 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: none;
+    font: inherit;
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+button.conn:hover, button.conn[aria-expanded="true"] { border-color: var(--border-color); color: var(--text-primary); }
+
 .conn i { font-size: 0.5rem; }
+.conn .conn-mark { font-size: 0.7rem; color: var(--crit); }
+
+.conn-box { position: relative; }
+
+.conn-panel {
+    position: absolute;
+    top: calc(100% + 0.4rem);
+    left: 0;
+    z-index: 170;
+    width: max-content;
+    max-width: min(21rem, calc(100vw - 1.5rem));
+    padding: 0.7rem 0.85rem;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-primary);
+    background: var(--panel-solid);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px #0008;
+}
+.conn-panel dl { margin: 0; display: grid; gap: 0.35rem; }
+.conn-row { display: flex; gap: 0.8rem; justify-content: space-between; align-items: baseline; }
+.conn-row dt { color: var(--text-secondary); }
+.conn-row dd { margin: 0; text-align: right; }
+.conn-row dd i { font-size: 0.45rem; vertical-align: 0.12em; margin-right: 0.2rem; }
+.lv-good { color: var(--ok); }
+.lv-fair { color: var(--crit); }
+.lv-bad { color: var(--danger); }
+.lv-none { color: var(--text-secondary); }
+.conn-panel p { margin: 0.6rem 0 0; padding-top: 0.6rem; border-top: 1px solid var(--border-color); color: var(--text-secondary); }
+.conn-panel p i { color: var(--crit); }
+.conn-panel button { margin-top: 0.6rem; }
+
+.member-list .old-page { color: var(--crit); font-size: 0.72rem; }
 
 .conn-live i { color: var(--ok); }
 .conn-waiting i { color: var(--crit); }

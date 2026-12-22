@@ -39,3 +39,5 @@
 @import './shared/tour.css';
 @import './shared/pick-reorder.css';
 @import './shared/scrollbars.css';
+/* The sheets on paper, and the dialog before them. */
+@import './print/sheet.css';

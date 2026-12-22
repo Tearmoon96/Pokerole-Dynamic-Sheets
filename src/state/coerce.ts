@@ -21,6 +21,8 @@
    on the object it is given. Data from another browser goes through the
    stricter `strictSheet` / `strictTrainerFields` as well. */
 
+import { localPicture } from '../lib/safeJson';
+
 type Rec = Record<string, unknown>;
 
 export const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -55,6 +57,12 @@ function str(o: Rec, k: string, fallback?: string): void {
     if (s !== undefined) o[k] = s;
     else if (fallback !== undefined) o[k] = fallback;
     else delete o[k];
+}
+
+/** A picture from an address on the web goes: see `localPicture`. */
+function picture(o: Rec, k: string): void {
+    const v = o[k];
+    if (typeof v === 'string' && !localPicture(v)) o[k] = '';
 }
 
 function num(o: Rec, k: string, nullable = false): void {
@@ -211,6 +219,7 @@ export function coerceSheet<T>(raw: T): T | null {
     if (!isRec(raw)) return null;
     const s: Rec = raw;
     for (const k of SHEET_TEXT) str(s, k);
+    picture(s, 'customImage');
     for (const k of SHEET_NUMBERS) num(s, k);
     for (const k of SHEET_NULLABLE) num(s, k, true);
     for (const k of SHEET_FLAGS) bool(s, k);
@@ -232,6 +241,7 @@ export function coerceSheet<T>(raw: T): T | null {
 function coercePreview(raw: unknown): Rec | null {
     if (!isRec(raw)) return null;
     for (const k of ['type', 'spriteType', 'fallbackType', 'custom']) str(raw, k);
+    picture(raw, 'custom');
     for (const k of ['scale', 'offsetX', 'offsetY']) num(raw, k);
     if (raw.useNickname !== undefined) bool(raw, 'useNickname');
     return raw;
@@ -282,6 +292,7 @@ export function coerceTrainer<T>(raw: T): T {
     const t: Rec = raw;
     if (t.id !== undefined && typeof t.id !== 'string') delete t.id;
     for (const k of TRAINER_TEXT) str(t, k, '');
+    picture(t, 'photo');
     str(t, 'themeType');
     for (const k of TRAINER_NUMBERS) num(t, k);
     num(t, 'hpMax', true);

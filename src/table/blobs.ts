@@ -36,6 +36,10 @@ export interface BlobRef {
     mime: string;
 }
 
+/** What came of asking for the room's file store: this GM's, somebody
+    else's, or no answer that says either. */
+export type Claim = 'ours' | 'refused' | 'unreachable';
+
 export type Progress = (fraction: number) => void;
 
 export function partsFor(size: number): number {
@@ -70,15 +74,23 @@ export class BlobChannel {
         return this.uploadKey ? { 'x-upload-key': this.uploadKey } : {};
     }
 
-    /** Takes the room's file store for this GM. True when it is theirs. */
-    async claim(): Promise<boolean> {
-        if (!this.uploadKey) return false;
+    /** Takes the room's file store for this GM. */
+    async claim(): Promise<Claim> {
+        if (!this.uploadKey) return 'refused';
         try {
             const res = await fetch(this.base + '/claim', { method: 'POST', headers: this.writeHeaders() });
-            return res.ok;
+            return res.ok ? 'ours' : res.status === 403 ? 'refused' : 'unreachable';
         } catch {
-            return false;
+            return 'unreachable';
         }
+    }
+
+    /** Every file in the room, gone: the table has moved to another one. */
+    async clear(): Promise<void> {
+        if (!this.uploadKey) return;
+        try {
+            await fetch(this.base + '/blobs', { method: 'DELETE', headers: this.writeHeaders() });
+        } catch { /* an idle room is emptied after six hours anyway */ }
     }
 
     async upload(file: Blob, onProgress?: Progress, signal?: AbortSignal): Promise<BlobRef> {
@@ -119,10 +131,17 @@ export class BlobChannel {
                 /* An idle wipe takes the claim with the files: claim again once. */
                 if (res.status === 403 && !reclaimed) {
                     reclaimed = true;
-                    if (await this.claim()) { attempt--; continue; }
+                    if (await this.claim() === 'ours') { attempt--; continue; }
                 }
                 if (res.status === 403) throw new Error('The relay refused the upload (this table is not yours to write to).');
-                if (res.status === 507) throw new Error('The table’s file space is full.');
+                /* This table's space, or the whole relay's: it says which. */
+                if (res.status === 507) {
+                    const why = (await res.text().catch(() => '')).trim();
+                    throw new Error(/relay/i.test(why) ? 'The relay has no room for more files right now.' : 'The table’s file space is full.');
+                }
+                if (res.status === 429 && /daily/i.test(await res.text().catch(() => ''))) {
+                    throw new Error('The relay takes no more files from this connection today.');
+                }
                 lastError = 'the relay answered ' + res.status;
             } catch (e) {
                 if (signal?.aborted || (e instanceof Error && e.message.startsWith('The '))) throw e;

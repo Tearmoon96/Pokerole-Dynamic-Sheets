@@ -1,4 +1,4 @@
-import { IMG_BASE } from '../data/paths';
+import { IMG_BASE, crossFor } from '../data/paths';
 import { speciesSpriteChain } from '../lib/sprites';
 import type { MapStyle } from './styles';
 
@@ -68,6 +68,8 @@ export function probeImage(url: string): HTMLImageElement | null {
         const probe = p;
         img.onload = () => { probe.ok = true; listeners.forEach((l) => l()); };
         img.onerror = () => { probe.ok = false; };
+        const cross = crossFor(url);
+        if (cross) img.crossOrigin = cross;
         img.src = url;
     }
     return p.ok ? p.img : null;

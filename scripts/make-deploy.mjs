@@ -28,8 +28,9 @@ const TOP_FILES = [
     'README.md', 'LICENSE', 'NOTICE',
 ];
 
-/* Copied whole. assets/ is the built bundles; app-data/ gets its own filter. */
-const TOP_DIRS = ['assets'];
+/* Copied whole. assets/ is the built bundles, vendor/ the fonts and icons
+   (public/vendor, audited below); app-data/ gets its own filter. */
+const TOP_DIRS = ['assets', 'vendor'];
 
 /* Kept from the two user-data folders: the instructions that explain what the
    folder is for, and nothing else. The folders themselves are the reader's, on
@@ -123,6 +124,7 @@ const FORBIDDEN = [
     [/^Trainers and Pokemons\/Custom Images\//i, 'a custom image (personal data)'],
     [/^app-data\/build\//, 'the raw dataset (not needed to run the app)'],
     [/\.xlsx?$/i, 'a spreadsheet'],
+    [/^vendor\/(?!.*\.(css|woff2)$)/, 'something in vendor/ that is no font or stylesheet'],
 ];
 
 const bad = [];

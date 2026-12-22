@@ -15,6 +15,7 @@ import { readPendingRestore } from './store';
 import { sessionToTrainers, verifyRestoreAgainstDisk } from './restore';
 import type { DiskTrainer, RestoreConflict, StoredSession } from './restore';
 import { useToast } from '../components/common/Toast';
+import type { ToastFn } from '../components/common/Toast';
 import { showAlert } from '../lib/dialog';
 
 /* Session-level actions: which trainers are loaded, where they came from, and
@@ -100,7 +101,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             const trainers = sessionToTrainers(w);
             store.setTrainers(trainers, i);
             /* Not awaited: it only settles the dirty marks. */
-            verify(trainers);
+            void verify(trainers).catch(() => {
+                toast('fa-triangle-exclamation', 'The folder could not be checked. Save All to be safe.');
+            });
         } else {
             setLandingOpen(true);
         }
@@ -113,7 +116,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (verdict.kind === 'conflict') {
             setDialogs((d) => ({ ...d, conflict: { conflicts: verdict.conflicts, disk: verdict.disk } }));
         } else {
-            toast(verdict.message);
+            toast(verdict.icon, verdict.message);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [store, toast]);
@@ -216,7 +219,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
            when any loaded trainer has changes not written to disk. */
         if (!discard && anyDirty(store.trainers)) { setDialogs((d) => ({ ...d, discardOpen: true })); return; }
         discardNext.current = discard;
-        doOpenWorkingFolder();
+        void doOpenWorkingFolder().catch((e: unknown) => {
+            void showAlert('The folder could not be opened: ' + (e instanceof Error ? e.message : 'unexpected error') + '.');
+        });
     }, [store, doOpenWorkingFolder]);
 
     const saveAll = useCallback(async () => {
@@ -227,7 +232,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (!outcome.ok && !outcome.downloaded) { void showAlert(outcome.message); return; }
         if (!outcome.ok && outcome.downloaded) { void showAlert(outcome.message); return; }
         noteBackup();
-        toast(outcome.message);
+        toast(outcome.icon ?? 'fa-circle-check', outcome.message);
     }, [store, toast]);
 
     const backupAll = useCallback(() => {
@@ -235,7 +240,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         downloadAllTrainers(store.trainers, false);
         noteBackup();
         const n = store.trainers.length;
-        toast('<i class="fa-solid fa-download"></i> Backed up ' + n
+        toast('fa-download', 'Backed up ' + n
             + ' trainer file' + (n === 1 ? '' : 's'));
     }, [store, toast]);
 
@@ -303,7 +308,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 /** Shared by the landing and the new-trainer dialog: create a file-backed
     trainer, or say why it could not be created. */
 export async function createTrainerFile(
-    fileName: string, toast: (html: string) => void, loaded: Pick<WorkingTrainer, 'fileName'>[] = [],
+    fileName: string, toast: ToastFn, loaded: Pick<WorkingTrainer, 'fileName'>[] = [],
 ): Promise<WorkingTrainer | null> {
     let fname = fileName.trim();
     if (!fname || fname.toLowerCase() === '.json') { void showAlert('Please name the file.'); return null; }
@@ -335,6 +340,6 @@ export async function createTrainerFile(
     markSaved(entry);
     requestPersistence();
     noteBackup();
-    toast(result.message);
+    toast(result.icon, result.message);
     return entry;
 }

@@ -170,8 +170,7 @@ export function CombatPanel({ combat, onReorder, onOpenTip, cycleStatus }: {
         store.refresh();
         store.save();
         const a = ailmentByKey(ailKey);
-        toast('<i class="fa-solid fa-heart-crack"></i> ' + escapeHtml(ref.name)
-            + ' takes <strong>' + dmg + '</strong> from ' + escapeHtml(a ? a.name : 'the ailment'));
+        toast('fa-heart-crack', <>{ref.name} takes <strong>{dmg}</strong> from {a ? a.name : 'the ailment'}</>);
     };
 
     /* A second fight lands directly after this one on the board rather than
@@ -817,8 +816,3 @@ function actLogHint(p: GmCombatant): string {
     return 'This Round\n' + (lines.length ? lines.join('\n') : 'No action yet');
 }
 
-function escapeHtml(str: string): string {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}

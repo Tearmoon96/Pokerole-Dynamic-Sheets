@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { crossFor } from '../../data/paths';
 
 /* An <img> that walks a list of candidate URLs, moving on whenever one fails.
 
@@ -31,6 +32,7 @@ export function FallbackImage({ candidates, className, style, alt = '', title, l
 
     return (
         <img
+            crossOrigin={crossFor(current.url)}
             src={current.url}
             className={current.className ?? className}
             style={style}

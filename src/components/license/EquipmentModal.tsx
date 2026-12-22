@@ -289,8 +289,7 @@ function EquipBag() {
            one turns Pokémon items away. Free text is still fine for homebrew
            neither database knows about. */
         if (gear.isPokemonItemName(clean)) {
-            toast('<i class="fa-solid fa-briefcase-medical"></i> '
-                + escapeHtml(clean) + ' is a Pokémon item — it goes in the Bag.');
+            toast('fa-briefcase-medical', clean + ' is a Pokémon item — it goes in the Bag.');
             setQuery('');
             setOpen(false);
             return;
@@ -409,8 +408,3 @@ function EquipBag() {
     );
 }
 
-function escapeHtml(str: string): string {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}

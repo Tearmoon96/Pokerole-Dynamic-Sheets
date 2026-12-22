@@ -1,3 +1,4 @@
+import type { ToastFn } from '../components/common/Toast';
 import { defaultState } from './defaults';
 import { normalizeState } from './normalize';
 import { STORAGE_KEY } from './constants';
@@ -36,7 +37,7 @@ export class SheetStore {
     /* Warned once per session: a full quota fires on every keystroke once it
        first trips, and a toast storm would bury the message it carries. */
     private quotaWarned = false;
-    onToast: ((html: string) => void) | null = null;
+    onToast: ToastFn | null = null;
     /** The last write to browser storage was refused: what is on screen is
         newer than what is stored. While that holds, nothing is read back
         from storage — it would put the older copy on screen, and Save All
@@ -106,7 +107,7 @@ export class SheetStore {
             this.storageBehind = true;
             if (!this.quotaWarned) {
                 this.quotaWarned = true;
-                this.onToast?.('<i class="fa-solid fa-triangle-exclamation"></i> Browser storage is '
+                this.onToast?.('fa-triangle-exclamation', 'Browser storage is '
                     + 'full — changes are NOT being kept. Save All now, then close a trainer.');
                 this.onStorageFull?.();
             }

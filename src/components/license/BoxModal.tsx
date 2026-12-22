@@ -66,7 +66,7 @@ export function BoxModal({ open, onClose }: { open: boolean; onClose: () => void
     const applyMove = (fn: (s: TrainerState) => MoveResult): boolean => {
         let result: MoveResult = { ok: false };
         store.update((s) => { result = fn(s); });
-        if (!result.ok && result.message) toast(result.message);
+        if (!result.ok && result.message) toast(result.icon ?? 'fa-circle-info', result.message);
         return result.ok;
     };
 

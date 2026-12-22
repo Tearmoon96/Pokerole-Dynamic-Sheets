@@ -120,7 +120,7 @@ export function GeneratorPanel({ onReorder }: { onReorder: (from: string, to: st
         if (asked.typeMode === 'single') asked.type2 = '';
         const res = generatePokemon(data, asked, Math.random, state.genRecent);
         if (!res) {
-            toast('<i class="fa-solid fa-triangle-exclamation"></i> No species matches those settings.');
+            toast('fa-triangle-exclamation', 'No species matches those settings.');
             return null;
         }
         setNotes(res.notes);
@@ -157,7 +157,7 @@ export function GeneratorPanel({ onReorder }: { onReorder: (from: string, to: st
             s.wilds = [...s.wilds, w];
         });
         const name = (w.sheet.nickname || '').trim() || (dexById(w.dexId)?.Name ?? w.dexId);
-        toast('<i class="fa-solid fa-users"></i> ' + escapeHtml(name) + ' joins the roster as a wild.');
+        toast('fa-users', name + ' joins the roster as a wild.');
     };
 
     const discard = (w: GmWild) => store.update((s) => {
@@ -971,8 +971,3 @@ function TypeGlyph({ type }: { type: string }) {
     );
 }
 
-function escapeHtml(str: string): string {
-    return str.replace(/[&<>"']/g, (c) => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    })[c] as string);
-}

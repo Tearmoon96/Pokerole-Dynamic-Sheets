@@ -23,6 +23,13 @@ import type { CombatMods } from '../lib/combatMods';
 
 export const PROTOCOL_VERSION = 1;
 
+/** What this build can read, announced with `ver`. The validator refuses any
+    field or kind it does not know, so two pages of different builds drop each
+    other's newer messages in silence; this is how each finds out and says so.
+    Raise it with every change to a message. A page that never announces one is
+    from before 2 (2026-12-22). */
+export const WIRE_REV = 2;
+
 /** A roll as it travels. Deliberately smaller than the GM screen's RollEntry:
     the fields a receiver can recompute are recomputed rather than trusted, and
     nothing about how the roll was produced is included — see `hidden` and
@@ -271,8 +278,9 @@ export type Body =
         attack, an Evasion or a Clash. */
     | { k: 'turn'; op: TurnOp; id: string; after?: string; mv?: string }
     /** Host only. The GM's trainers shared at the table, by id. A player's
-        copy of any other is dropped. */
-    | { k: 'npcs'; ids: string[] }
+        copy of any other is dropped. `only`: the ones for chosen players, and
+        who they are — anyone else drops their copy of it. */
+    | { k: 'npcs'; ids: string[]; only?: { id: string; to: string[] }[] }
     /** Host only. A shared trainer (npcShare.ts): whole when `full`, else the
         pieces that changed since `base`. `to` is who may see it (null: the
         whole table), `edit` who may change it. Each piece is a zpart: `t` the
@@ -304,7 +312,12 @@ export type Body =
     /** Host only. The GM changed the password: each member's copy of the new
         one, sealed to their key with the GM's one-off `dh`. Whoever follows
         joins the new room; anyone not listed stays behind with the old one. */
-    | { k: 'move'; dh: string; to: { id: string; c: string }[] };
+    | { k: 'move'; dh: string; to: { id: string; c: string }[] }
+    /** Anyone, once per page of theirs: what this build can read (WIRE_REV). */
+    | { k: 'ver'; rev: number }
+    /** A message for some of the table alone (private.ts): `x` is its body,
+        sealed under a key that `to` carries sealed to each of them. */
+    | { k: 'priv'; dh: string; to: { id: string; c: string }[]; x: string };
 
 /** Where an accepted gift went: the team, a PC box, or nowhere (refused, or
     no room anywhere). */
@@ -364,6 +377,9 @@ export const LIMITS = {
     /** How far a sender's clock may be out before its messages are ignored.
         Also the window outside which a captured message stops being replayable. */
     CLOCK_SKEW_MS: 5 * 60 * 1000,
+    /** How far out a computer's own clock may be and still be corrected by the
+        relay's (clock.ts `wall`): any time zone set wrong, and no more. */
+    MAX_CLOCK_FIX_MS: 26 * 60 * 60 * 1000,
 
     /** Roll history kept on screen. Mirrors the GM screen's HISTORY_LIMIT. */
     HISTORY: 30,
@@ -378,6 +394,14 @@ export const LIMITS = {
     MAX_FADE_MS: 10_000,
     /** The largest map image side, in pixels. */
     MAX_MAP_SIDE: 8192,
+    /** ...and its area. A side alone let through a picture of 67 million
+        pixels, a quarter of a gigabyte once a phone has unpacked it. The
+        Map Maker draws at most 36 million (playerView.ts). */
+    MAX_MAP_AREA: 40_000_000,
+    /** The pieces laid over one picture, all together, in pictures: each is
+        unpacked and held on its own. The Map Maker sends the map whole again
+        past 2 (tableLive.ts). */
+    MAX_PATCH_PICTURES: 4,
     /** Pieces over one picture before the GM's page sends it whole again. */
     MAX_MAP_PATCHES: 48,
     /** Combatants on the turn strip. */

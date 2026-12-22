@@ -32,12 +32,12 @@ export function WildActions({ onImportFolder, evolveControls }: {
        IndexedDB first can spend it. */
     useEffect(() => {
         let live = true;
-        readWildFileHandle(ctx.wildId).then((h) => {
+        void readWildFileHandle(ctx.wildId).then((h) => {
             if (live && h) {
                 setHandle(h);
                 setStatus({ text: 'Saves to ' + h.name, warn: false });
             }
-        });
+        }).catch(() => { /* no remembered file: Save asks for one */ });
         return () => { live = false; };
     }, [ctx.wildId]);
 

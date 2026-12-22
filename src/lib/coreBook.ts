@@ -1,3 +1,4 @@
+import { safeParse } from './safeJson';
 import { IDB_COREBOOK_KEY, idbGet, idbSet } from '../state/idb';
 import { dirEntries } from './fileSystem';
 import { MANUALS, manualJsonFor } from './manuals';
@@ -41,7 +42,7 @@ export async function coreBookDir(pick: boolean): Promise<FileSystemDirectoryHan
     }
     if (perm !== 'granted') return null;
     coreBookHandle = handle;
-    idbSet(IDB_COREBOOK_KEY, handle);
+    void idbSet(IDB_COREBOOK_KEY, handle).catch(() => { /* asked for again next time */ });
     return handle;
 }
 
@@ -97,7 +98,7 @@ export async function loadCoreBookFolder(): Promise<CoreBookFolder> {
             const label = mtch[1];
             if (isBuiltIn(label)) continue;
             try {
-                const data = JSON.parse(await (await (entry as FileSystemFileHandle).getFile()).text());
+                const data = safeParse(await (await (entry as FileSystemFileHandle).getFile()).text()) as { bookmarks?: unknown };
                 out.versions.push({ label, bookmarks: Array.isArray(data.bookmarks) ? data.bookmarks : [] });
             } catch { /* skip an unreadable / invalid edition file */ }
         }

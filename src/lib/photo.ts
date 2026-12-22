@@ -66,7 +66,7 @@ export function readPhotoFile(
                 const savedName = await writeCustomImageTo(dir, 'Trainers', trainerId, file);
                 if (savedName) {
                     if (previousFile && previousFile !== savedName) {
-                        deleteCustomImage('Trainers', previousFile);
+                        void deleteCustomImage('Trainers', previousFile);
                     }
                     invalidateCustomImage('Trainers', savedName);   // fresh bytes
                 }

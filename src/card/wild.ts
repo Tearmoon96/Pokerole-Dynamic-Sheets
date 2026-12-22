@@ -1,3 +1,4 @@
+import { safeParse } from '../lib/safeJson';
 import { idbDel, idbGet, idbSet } from '../state/idb';
 import { dirEntries } from '../lib/fileSystem';
 import { moveItem } from '../lib/reorder';
@@ -211,7 +212,7 @@ export async function openWildFiles(files: File[]): Promise<OpenFilesResult> {
 
     for (const file of files) {
         let data: WildPayload;
-        try { data = JSON.parse(await file.text()); }
+        try { data = safeParse(await file.text()) as WildPayload; }
         catch { unreadable++; continue; }
         if (!data || !data[WILD_MARKER] || !data.dexId) { notWild++; continue; }
         if (readWildOpen().some((e) => e.file === file.name && e.dexId === data.dexId)) {

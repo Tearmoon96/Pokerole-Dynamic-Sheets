@@ -675,7 +675,7 @@ export function MapCanvas({ spaceHeld }: { spaceHeld: boolean }) {
                     const guard = strokeGuard(d, store.ui, at);
                     if (guard) {
                         g.canvas.guard = guard;
-                        if (!guard.allow.some((v) => v)) toast('<i class="fa-solid fa-lock"></i> Nothing here to paint over: this terrain is locked in Smart painting.');
+                        if (!guard.allow.some((v) => v)) toast('fa-lock', 'Nothing here to paint over: this terrain is locked in Smart painting.');
                     }
                 }
                 gesture.current = g;
@@ -781,7 +781,7 @@ export function MapCanvas({ spaceHeld }: { spaceHeld: boolean }) {
             }
             case 'token': {
                 const tok = store.ui.token;
-                if (!tok) { toast('<i class="fa-solid fa-circle-info"></i> Choose a token in the side panel first.'); return; }
+                if (!tok) { toast('fa-circle-info', 'Choose a token in the side panel first.'); return; }
                 if (!inside(at)) return;
                 const [x, y] = place(at, 1);
                 const id = uid();

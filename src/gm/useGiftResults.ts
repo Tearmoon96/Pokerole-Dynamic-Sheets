@@ -7,7 +7,6 @@ import { useEffect } from 'react';
 import { GIFT_RESULTS_KEY, readGiftResults } from '../table/npcShare';
 import type { GmStore } from './store';
 import { useToast } from '../components/common/Toast';
-import { escapeHtml } from '../lib/html';
 
 export function useGiftResults(store: GmStore): void {
     const toast = useToast();
@@ -22,10 +21,9 @@ export function useGiftResults(store: GmStore): void {
                 s.wilds = s.wilds.filter((w) => !taken.has(w.gid));
             });
             for (const g of answered) {
-                const who = escapeHtml(g.toName || 'A player');
-                toast(done[g.oid].ok
-                    ? '<i class="fa-solid fa-gift"></i> ' + who + ' took the Pok&eacute;mon you gave.'
-                    : '<i class="fa-solid fa-gift"></i> ' + who + ' turned down the Pok&eacute;mon you offered.');
+                const who = g.toName || 'A player';
+                toast('fa-gift', who + (done[g.oid].ok
+                    ? ' took the Pokémon you gave.' : ' turned down the Pokémon you offered.'));
             }
         };
         apply();

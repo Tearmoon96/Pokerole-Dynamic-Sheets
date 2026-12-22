@@ -12,6 +12,12 @@ export interface TableApi {
     readonly clock: ServerClock;
     /** Signs, seals and sends. False when the socket is down. */
     publish(body: Body): Promise<boolean>;
+    /** The same, for `ids` alone: nobody else at the table can read it
+        (private.ts). Only `npc` and `gift` from the GM, `npcset` to the GM.
+        False when none of them has announced a key. */
+    publishTo(ids: string[], body: Body): Promise<boolean>;
+    /** Whether `id`'s page has announced the key that takes. */
+    hasKey(id: string): boolean;
     notify(text: string): void;
     /** The relay's file store for this room; null until joined. */
     files(): BlobChannel | null;

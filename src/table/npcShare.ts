@@ -34,8 +34,11 @@
        or which Pokémon are on its team — only their order, and the sheets;
      - a gift's answer only from the player it was offered to.
 
-   Privacy is the client's: the room has one key, so a player not chosen for a
-   trainer still receives its frames. The GM's menu says so. */
+   Who may read what: a trainer shared with the whole table goes under the
+   room's key like everything else. One for chosen players, a gift, and the
+   changes such a player sends back are sealed to their readers alone
+   (private.ts), so another player's page never holds them, whatever was done
+   to it. A page that announces no key — an older build — gets none of these. */
 
 import { GM_KEY } from '../gm/constants';
 import { NPC_KEY_PREFIX, WORKING_KEY } from '../state/constants';
@@ -292,6 +295,8 @@ interface Published {
     t: string; m: Map<string, string>;
 }
 
+type NpcBody = Extract<Body, { k: 'npc' }>;
+
 /** A player's copy of one shared trainer. */
 interface Copy {
     rev: number;
@@ -303,6 +308,9 @@ interface Copy {
     pics: Map<string, string>;
     /** The stored text last seen, and when it last changed. */
     raw: string | null;
+    /** For chosen players only: changes go back sealed to the GM's page, and
+        wait until it has said which key that takes. */
+    priv: boolean;
     changedAt: number;
     check: boolean;
     wantAt: number;
@@ -436,14 +444,15 @@ export class NpcShare {
     private async hostTick(): Promise<void> {
         this.readGm();
         const ids = Object.keys(this.shares).filter((id) => this.trainer(id));
-        const idsText = JSON.stringify(ids);
+        const list = this.listBody(ids);
+        const idsText = JSON.stringify(list);
         if (idsText !== this.publishedIds) {
             this.publishedIds = idsText;
             for (const id of [...this.published.keys()]) if (!ids.includes(id)) {
                 this.published.delete(id);
                 this.sentSig.delete(id);
             }
-            void this.api.publish({ k: 'npcs', ids });
+            void this.api.publish(list);
         }
         const now = Date.now();
         for (const id of ids) {
@@ -461,6 +470,15 @@ export class NpcShare {
             w.first = 0;
         }
         this.hostGifts();
+    }
+
+    /** What is shared, and which of it with chosen players only. */
+    private listBody(ids: string[]): Extract<Body, { k: 'npcs' }> {
+        const only = ids.flatMap((id) => {
+            const to = this.shares[id].to;
+            return to ? [{ id, to: to.slice(0, LIMITS.MAX_MEMBERS) }] : [];
+        });
+        return only.length ? { k: 'npcs', ids, only } : { k: 'npcs', ids };
     }
 
     private send(id: string, whole: boolean): Promise<void> {
@@ -497,12 +515,33 @@ export class NpcShare {
         const name = data.name || 'Trainer';
         if (!full && !pieces.length && orderText === prev!.order && edit === prev!.edit && name === prev!.name) return;
 
+        const bodies = await this.frames(id, name, share, order, pieces, full, full ? 0 : prev!.rev, () => ++this.rev, true);
+        if (!bodies) return;
+        for (const b of bodies) this.publishNpc(b, share.to);
+        this.published.set(id, {
+            rev: bodies[bodies.length - 1].rev, to, edit, name, order: orderText, t, m,
+        });
+    }
+
+    /** To everyone, or to the chosen players' pages alone. One that has
+        announced no key yet gets it whole when it does (`arrived`). */
+    private publishNpc(body: NpcBody, to: string[] | null): void {
+        if (to) void this.api.publishTo(to, body);
+        else void this.api.publish(body);
+    }
+
+    /** One trainer's pieces as the messages that carry them. `rev` numbers
+        each; null when the trainer itself does not fit. */
+    private async frames(
+        id: string, name: string, share: Pick<GmNpcShare, 'to' | 'edit'>, order: string[], pieces: [string, string][],
+        full: boolean, from: number, rev: () => number, warn: boolean,
+    ): Promise<NpcBody[] | null> {
         /* Packed, then as many to a frame as fit. */
         const packed: [string, string][] = [];
         for (const [k, text] of pieces) {
             const z = await packPart(text);
             if (z.length > FRAME_BUDGET) {
-                this.api.notify((name) + '’s sheet is too long to share whole: shorten its notes.');
+                if (warn) this.api.notify((name) + '’s sheet is too long to share whole: shorten its notes.');
                 continue;
             }
             packed.push([k, z]);
@@ -517,21 +556,60 @@ export class NpcShare {
         /* A whole one starts with the trainer: the frame that says "whole"
            must carry it. */
         if (full) frames.sort((a, b) => Number(b.some((p) => p[0] === '')) - Number(a.some((p) => p[0] === '')));
-        if (full && !frames[0].some((p) => p[0] === '')) return;
+        if (full && !frames[0].some((p) => p[0] === '')) return null;
 
-        let base = full ? 0 : prev!.rev;
-        frames.forEach((frame, i) => {
-            const rev = ++this.rev;
+        let base = from;
+        return frames.map((frame, i) => {
+            const n = rev();
             const tz = frame.find((p) => p[0] === '');
             const mz = frame.filter((p) => p[0] !== '');
-            void this.api.publish({
-                k: 'npc', id, rev, base, full: full && i === 0, name, to: share.to, edit: share.edit, order,
+            const body: NpcBody = {
+                k: 'npc', id, rev: n, base, full: full && i === 0, name, to: share.to, edit: share.edit, order,
                 ...(tz ? { t: tz[1] } : {}),
                 ...(mz.length ? { m: Object.fromEntries(mz) } : {}),
-            });
-            base = rev;
+            };
+            base = n;
+            return body;
         });
-        this.published.set(id, { rev: base, to, edit, name, order: orderText, t, m });
+    }
+
+    /** One chosen player's copy, whole, exactly as last sent to the others: it
+        ends on the same number, so what changes next reads on it too. Goes to
+        that player alone, so one arriving costs the rest of the table nothing. */
+    private sendTo(member: string, id: string): Promise<void> {
+        const run = this.sending.then(async () => {
+            const p = this.published.get(id);
+            /* Not sent to anyone yet: the next look sends it to this one too. */
+            if (!p) return;
+            const to = JSON.parse(p.to) as string[] | null;
+            if (!to || !to.includes(member)) return;
+            const pieces: [string, string][] = [['', p.t], ...p.m];
+            /* Counted from 1 first: how many there are is known only after. */
+            let n = 0;
+            const bodies = await this.frames(id, p.name, { to, edit: JSON.parse(p.edit) as string[] },
+                JSON.parse(p.order) as string[], pieces, true, 0, () => ++n, false);
+            if (!bodies) return;
+            const up = p.rev - n;
+            for (const [i, b] of bodies.entries()) {
+                void this.api.publishTo([member], { ...b, rev: b.rev + up, base: i === 0 ? 0 : b.base + up });
+            }
+        });
+        this.sending = run.catch(() => undefined);
+        return run;
+    }
+
+    /** A player's page announced its key: what only they may read, which the
+        welcome to the whole table leaves out. */
+    arrived(member: string): void {
+        if (!this.host) return;
+        this.readGm();
+        for (const [id, share] of Object.entries(this.shares)) {
+            if (!share.to?.includes(member) || !this.trainer(id)) continue;
+            /* A GM's page that has just started has sent it to nobody yet. */
+            if (this.published.has(id)) void this.sendTo(member, id);
+            else { this.urgent.add(id); void this.tick(); }
+        }
+        for (const g of this.pendingGifts()) if (g.to === member) void this.sendGift(g);
     }
 
     /** A player's changes to a trainer they may edit, into the GM's set. */
@@ -611,21 +689,24 @@ export class NpcShare {
         const share = this.shares[id];
         if (!share || (share.to && !share.to.includes(member))) return;
         const now = Date.now();
-        if (now - (this.wantAnswered.get(id) ?? 0) < WANT_GAP_MS) return;
-        this.wantAnswered.set(id, now);
-        void this.send(id, true);
+        const asked = share.to ? id + '|' + member : id;
+        if (now - (this.wantAnswered.get(asked) ?? 0) < WANT_GAP_MS) return;
+        this.wantAnswered.set(asked, now);
+        void (share.to ? this.sendTo(member, id) : this.send(id, true));
     }
 
-    /** The welcome (`all`): every shared trainer whole, and every gift still
-        waiting. Each heartbeat: the gifts alone, for a player who was away. */
+    /** The welcome (`all`): every trainer the whole table may see, and every
+        gift still waiting. Each heartbeat: the gifts alone, for a player who
+        was away. What is for chosen players goes by `arrived`. */
     greet(all: boolean): void {
         if (!this.host) return;
         this.readGm();
         if (all) {
             const ids = Object.keys(this.shares).filter((id) => this.trainer(id));
-            this.publishedIds = JSON.stringify(ids);
-            void this.api.publish({ k: 'npcs', ids });
-            for (const id of ids) void this.send(id, true);
+            const list = this.listBody(ids);
+            this.publishedIds = JSON.stringify(list);
+            void this.api.publish(list);
+            for (const id of ids) if (!this.shares[id].to) void this.send(id, true);
         }
         for (const g of this.pendingGifts()) void this.sendGift(g);
     }
@@ -649,6 +730,9 @@ export class NpcShare {
     }
 
     private async sendGift(g: GmGift): Promise<void> {
+        /* Sealed to whoever it is for. Not here, or no key yet: it goes when
+           their page announces one, and on every heartbeat after. */
+        if (!this.api.hasKey(g.to)) return;
         const sheet: Rec = { ...g.sheet };
         const img = await this.pictures!.ref(sheet.customImage);
         delete sheet.customImage;
@@ -656,7 +740,7 @@ export class NpcShare {
         const z = await packPart(JSON.stringify({ dexId: g.dexId, sheet, _img: img }));
         if (z.length > FRAME_BUDGET) return;
         const name = String(sheet.nickname || '') || g.dexId.charAt(0).toUpperCase() + g.dexId.slice(1);
-        void this.api.publish({ k: 'gift', to: g.to, oid: g.oid, name, z });
+        void this.api.publishTo([g.to], { k: 'gift', to: g.to, oid: g.oid, name, z });
     }
 
     /** True when it was a real answer that took the Pokémon. */
@@ -687,7 +771,7 @@ export class NpcShare {
             if (!data) continue;
             this.copies.set(c.id, {
                 rev: c.rev, name: c.name, edit: c.edit, synced: piecesOf(data), pics: new Map(),
-                raw: localStorage.getItem(npcKey(c.id)), changedAt: 0, check: false, wantAt: 0,
+                raw: localStorage.getItem(npcKey(c.id)), priv: true, changedAt: 0, check: false, wantAt: 0,
             });
         }
         this.refreshView();
@@ -724,9 +808,14 @@ export class NpcShare {
         this.view = { sheets: [], gifts: [] };
     }
 
-    onList(ids: string[]): void {
+    onList(body: Extract<Body, { k: 'npcs' }>): void {
         if (this.host) return;
-        for (const id of [...this.copies.keys()]) if (!ids.includes(id)) this.drop(id);
+        const me = this.api.myId();
+        for (const [id, c] of [...this.copies]) {
+            const only = body.only?.find((o) => o.id === id);
+            if (!body.ids.includes(id) || (only && !only.to.includes(me))) this.drop(id);
+            else c.priv = !!only;
+        }
     }
 
     private want(id: string): void {
@@ -756,7 +845,7 @@ export class NpcShare {
         if (!c) {
             c = {
                 rev: 0, name: body.name, edit: false, synced: { t: '', order: '', m: new Map() }, pics: new Map(),
-                raw: null, changedAt: 0, check: false, wantAt: 0,
+                raw: null, priv: body.to !== null, changedAt: 0, check: false, wantAt: 0,
             };
             this.copies.set(body.id, c);
         }
@@ -825,6 +914,7 @@ export class NpcShare {
         c.rev = body.rev;
         c.name = body.name;
         c.edit = body.edit.includes(me);
+        c.priv = body.to !== null;
         this.saveIndex();
         this.refreshView();
         for (const p of pictures) void this.picture(body.id, p.part, p.ref);
@@ -869,6 +959,9 @@ export class NpcShare {
                 this.refreshView();
             }
             if (!c.check || !c.edit || now - c.changedAt < QUIET_MS) continue;
+            /* For chosen players only, and the GM's page has not said how to
+               seal it yet: it waits, rather than go where all can read it. */
+            if (c.priv && !this.api.hasKey(this.lobby)) continue;
             c.check = false;
             const data = readStoredSet(id);
             if (!data) continue;
@@ -881,7 +974,7 @@ export class NpcShare {
             if (local.order !== c.synced.order) body.order = JSON.parse(local.order);
             if (body.t === undefined && body.m === undefined && body.order === undefined) continue;
             c.synced = local;
-            void this.api.publish(body);
+            void (c.priv ? this.api.publishTo([this.lobby], body) : this.api.publish(body));
         }
     }
 

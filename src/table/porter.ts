@@ -93,6 +93,8 @@ export class Porter {
         private until: number,
         /** The password to hand out now: the GM's current one. */
         private current: () => string,
+        /** The table's clock (clock.ts `wall`), as on the table itself. */
+        private now: () => number,
     ) {}
 
     async start(): Promise<void> {
@@ -133,7 +135,7 @@ export class Porter {
         if (!inner || inner.b.k !== 'key' || inner.f === this.identity.id) return;
         const carry = loadMoved(this.lobbyId)?.carry ?? [];
         if (!carry.includes(inner.f)) return;
-        if (Math.abs(Date.now() - inner.ts) > LIMITS.CLOCK_SKEW_MS) return;
+        if (Math.abs(this.now() - inner.ts) > LIMITS.CLOCK_SKEW_MS) return;
         let publicRaw: Uint8Array;
         try { publicRaw = fromB64u(inner.k); } catch { return; }
         if (publicRaw.length !== 65 || await fingerprint(publicRaw as never) !== inner.f) return;
@@ -155,7 +157,7 @@ export class Porter {
             if (!room || !this.transport?.connected) return;
             const inner: Inner = {
                 v: PROTOCOL_VERSION, a: room.addr, f: this.identity.id, k: toB64u(this.identity.publicRaw),
-                sid: this.sid, s: ++this.seq, ts: Date.now(), b: body,
+                sid: this.sid, s: ++this.seq, ts: this.now(), b: body,
             };
             const p = JSON.stringify(inner);
             const g = await sign(this.identity.pair, utf8(p));

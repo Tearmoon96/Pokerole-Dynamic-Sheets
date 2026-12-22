@@ -21,6 +21,17 @@ html[data-device="phone"] .table-bar {
     padding: calc(0.5rem + var(--safe-top)) calc(0.6rem + var(--safe-right)) 0.5rem calc(0.6rem + var(--safe-left));
 }
 
+/* The connection's panel hangs from the whole bar: under its own button a
+   long notice ran off the right edge. */
+html[data-device="phone"] .table-bar { position: relative; }
+html[data-device="phone"] .conn-box { position: static; }
+html[data-device="phone"] .conn-panel {
+    left: 0.6rem;
+    right: 0.6rem;
+    width: auto;
+    max-width: none;
+}
+
 html[data-device="phone"] .table-bar h1 {
     font-size: 0.9rem;
 }

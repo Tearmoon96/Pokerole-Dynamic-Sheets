@@ -146,7 +146,7 @@ function PictureSection() {
             const info = await importPicture(file);
             store.edit((d) => { d.picture = fitPicture(d, info, d.picture?.opacity ?? 1); });
         } catch (e) {
-            toast('<i class="fa-solid fa-triangle-exclamation"></i> ' + (e as Error).message);
+            toast('fa-triangle-exclamation', (e as Error).message);
         } finally {
             setBusy(false);
         }
@@ -561,7 +561,7 @@ export function ExportControl() {
         if (!pop.open) return;
         setGrid(doc.grid.show);
         setNote(null);
-        if (disk) readAppFolder().then((h) => setFolder(h ?? null));
+        if (disk) void readAppFolder().then((h) => setFolder(h ?? null)).catch(() => setFolder(null));
     }, [pop.open]);
 
     const size = exportSize(doc, px);
@@ -612,7 +612,7 @@ export function ExportControl() {
                 + (out.missing ? ' ' + out.missing + ' picture' + (out.missing === 1 ? '' : 's') + ' drawn as placeholders.' : ''),
             warn: false,
         });
-        toast('<i class="fa-solid fa-image"></i> Map saved as a PNG.');
+        toast('fa-image', 'Map saved as a PNG.');
         return true;
     };
 

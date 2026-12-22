@@ -1,14 +1,14 @@
 import { useSheetStore } from '../../state/SheetContext';
 import type { PotionKind } from '../../state/types';
 
-const POTION_TYPES: { key: PotionKind; label: string; color: string; charges: number }[] = [
+export const POTION_TYPES: { key: PotionKind; label: string; color: string; charges: number }[] = [
     { key: 'potion', label: 'Potion', color: '#a855f7', charges: 2 },        // purple
     { key: 'superPotion', label: 'S. Potion', color: '#f97316', charges: 4 }, // orange
     { key: 'hyperPotion', label: 'H. Potion', color: '#f472b6', charges: 14 }, // pink
 ];
 
 /** Normalise to a boolean-per-charge array of the right length. */
-function chargesOf(stored: boolean[] | undefined, length: number): boolean[] {
+export function chargesOf(stored: boolean[] | undefined, length: number): boolean[] {
     if (Array.isArray(stored) && stored.length === length) return stored;
     return Array.from({ length }, (_, i) =>
         (Array.isArray(stored) && stored[i] !== undefined) ? !!stored[i] : true);

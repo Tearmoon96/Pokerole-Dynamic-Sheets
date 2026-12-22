@@ -1,3 +1,4 @@
+import { safeParse } from '../lib/safeJson';
 import { idbDel, idbGet, idbSet } from '../state/idb';
 import { normalizeGmState } from './state';
 import { workingTrainerData } from './workingSet';
@@ -46,7 +47,7 @@ export function sessionJson(state: GmState, appVersion: string): string {
 
 export function parseSession(text: string): SessionPayload | null {
     let data: SessionPayload;
-    try { data = JSON.parse(text); }
+    try { data = safeParse(text) as SessionPayload; }
     catch { return null; }
     return (data && data[SESSION_MARKER]) ? data : null;
 }

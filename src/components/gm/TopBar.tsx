@@ -29,9 +29,9 @@ export function TopBar() {
     /* Remember which file Quick Save writes to, from a previous session */
     useEffect(() => {
         let live = true;
-        readSessionHandle().then((h) => {
+        void readSessionHandle().then((h) => {
             if (live && h) setHandle(h);   // remembered silently: the name is not shown
-        });
+        }).catch(() => { /* no remembered file: Save asks for one */ });
         return () => { live = false; };
     }, []);
 
@@ -91,7 +91,7 @@ export function TopBar() {
         } catch { return; }   // cancelled
         const parsed = parseSession(await (await h.getFile()).text());
         if (!parsed) {
-            toast('<i class="fa-solid fa-triangle-exclamation"></i> That is not a GM session file.');
+            toast('fa-triangle-exclamation', 'That is not a GM session file.');
             return;
         }
         if (!(await confirmReplace(h.name))) return;
@@ -101,7 +101,7 @@ export function TopBar() {
         await rememberSessionHandle(h);
         store.replace(sessionToState(parsed, upsertWorkingTrainer));
         setStatus({ text: '', warn: false });
-        toast('<i class="fa-solid fa-folder-open"></i> Session loaded from ' + escapeHtml(h.name) + '.');
+        toast('fa-folder-open', 'Session loaded from ' + h.name + '.');
     };
 
     return (
@@ -205,7 +205,7 @@ export function TopBar() {
                     if (!file) return;
                     const parsed = parseSession(await file.text());
                     if (!parsed) {
-                        toast('<i class="fa-solid fa-triangle-exclamation"></i> That is not a GM session file.');
+                        toast('fa-triangle-exclamation', 'That is not a GM session file.');
                         return;
                     }
                     if (!(await confirmReplace(file.name))) return;
@@ -219,8 +219,3 @@ export function TopBar() {
     );
 }
 
-function escapeHtml(str: string): string {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}

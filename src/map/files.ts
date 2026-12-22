@@ -1,3 +1,4 @@
+import { safeParse } from '../lib/safeJson';
 import { idbDel, idbGet, idbSet } from '../state/idb';
 import { normalizeDoc } from './doc';
 import { blobToDataUrl, dataUrlToBlob, pictureBlob, storePicture } from './picture';
@@ -33,7 +34,7 @@ export async function mapJson(doc: MapDoc, appVersion: string): Promise<string> 
 export async function parseMapFile(text: string): Promise<MapDoc | null> {
     let data: Record<string, unknown>;
     try {
-        data = JSON.parse(text);
+        data = safeParse(text) as Record<string, unknown>;
     } catch {
         return null;
     }

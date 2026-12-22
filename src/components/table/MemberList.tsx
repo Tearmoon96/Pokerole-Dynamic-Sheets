@@ -28,7 +28,7 @@ function syncDot(stat: MemberMusic | undefined, playing: boolean): { cls: string
 
 export function MemberList() {
     const { session, state } = useTable();
-    const { members, myId, isHost, removed } = state;
+    const { members, myId, isHost, removed, oldPages } = state;
     const music = session.music.view;
     const playing = isHost && CHANNELS.some((c) => music.decks[c].playing);
     const [open, toggle] = useFold('members');
@@ -56,6 +56,13 @@ export function MemberList() {
                             {m.name}
                             {m.id === myId && <span className="you">you</span>}
                         </span>
+                        {oldPages.includes(m.id) && (
+                            <i
+                                className="fa-solid fa-triangle-exclamation old-page" role="img"
+                                aria-label="Older version of the page" data-old-page={m.id}
+                                title={m.name + ' has an older version of this page open and misses some things: ask them to reload it'}
+                            ></i>
+                        )}
                         {!m.host && (() => {
                             const dot = syncDot(music.members[m.id], playing);
                             return dot && (

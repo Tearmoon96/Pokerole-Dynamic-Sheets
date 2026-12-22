@@ -100,7 +100,9 @@ export async function checkForUpdate(
             const data = await res.json();
             if (data && data.tag_name) {
                 stamp.latest = String(data.tag_name).replace(/^v/i, '');
-                stamp.url = data.html_url;
+                /* Opened as a link: only ever this project's own release page. */
+                const url = String(data.html_url ?? '');
+                if (url.startsWith('https://github.com/' + appRepo + '/')) stamp.url = url;
                 answered = true;
             }
         } else if (res.status === 404) {

@@ -1,0 +1,113 @@
+/* The printed sheets, and the dialog that asks what goes on them.
+
+   Nothing of the page prints but #print-root: black on white whatever the
+   theme, one accent colour (the Pokémon's type), and no background larger than
+   a dot, so it reads the same with the browser's "background graphics" off.
+   A page with no sheet to print (the card's empty landing) prints as it is. */
+
+#print-root { display: none; }
+
+.print-box { max-width: 420px; }
+.print-options { display: grid; gap: 0.6rem; margin-top: 1rem; }
+.print-choice { margin: 0; padding: 0.5rem 0.8rem 0.6rem; border: 1px solid var(--border-color); border-radius: 8px; }
+.print-choice legend { padding: 0 0.35rem; font-size: 0.8rem; color: var(--text-secondary); }
+.print-check { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; font-size: 0.9rem; cursor: pointer; }
+.print-check input { accent-color: var(--ghost-color); }
+.print-hint { margin: 0.8rem 0; font-size: 0.8rem; color: var(--text-secondary); }
+.print-actions { display: flex; justify-content: center; }
+html[data-pointer="coarse"] .print-check { min-height: 2.5rem; }
+
+@media print {
+    @page { margin: 11mm; }
+
+    html:has(#print-root), body:has(#print-root) {
+        display: block !important;
+        height: auto !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        background: #fff !important;
+    }
+    body:has(#print-root)::before, body:has(#print-root)::after { display: none !important; }
+    body:has(#print-root) > :not(#print-root) { display: none !important; }
+
+    #print-root {
+        --pr-accent: #c8383b;
+        display: block;
+        font: 9.5pt/1.35 'Outfit', sans-serif;
+        color: #111;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+    #print-root * { box-sizing: border-box; text-shadow: none; }
+    #print-root p, #print-root h1, #print-root h2, #print-root h3 { margin: 0; color: inherit; }
+    #print-root img { max-width: none; }
+
+    .pr-sheet + .pr-sheet { break-before: page; }
+
+    .pr-head { display: flex; gap: 5mm; align-items: center; padding-bottom: 3mm; border-bottom: 0.7mm solid var(--pr-accent); }
+    .pr-sprite { width: 32mm; height: 32mm; object-fit: contain; flex: none; }
+    .pr-photo { width: 40mm; height: 40mm; flex: none; overflow: hidden; border: 0.3mm solid #999; border-radius: 3mm; }
+    .pr-photo img {
+        width: 100%; height: 100%; object-fit: contain;
+        transform: translate(var(--photo-x, 0), var(--photo-y, 0)) scale(var(--photo-scale, 1));
+    }
+    .pr-title { flex: 1; min-width: 0; }
+    .pr-title h1 { font-size: 20pt; line-height: 1.15; overflow-wrap: anywhere; }
+    .pr-title h1 small { font-size: 10pt; font-weight: 500; }
+    .pr-title p { color: #444; }
+    .pr-tag { margin-left: 3mm; }
+    .pr-type { display: inline-block; width: 2.4mm; height: 2.4mm; margin-right: 1mm; border: 0.2mm solid #333; border-radius: 50%; }
+
+    .pr-facts { display: flex; flex-wrap: wrap; gap: 1.5mm 5mm; margin-top: 2mm; }
+    .pr-fact { min-width: 17mm; border-bottom: 0.2mm solid #bbb; }
+    .pr-fact span { display: block; font-size: 7pt; color: #555; }
+    .pr-fact b { font-weight: 600; overflow-wrap: anywhere; }
+
+    .pr-pools { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin-top: 3mm; }
+    .pr-now { margin-left: 2mm; }
+    .pr-boxes { display: flex; flex-wrap: wrap; gap: 1mm; margin-top: 1mm; }
+    .pr-boxes i { width: 4.2mm; height: 4.2mm; border: 0.3mm solid #333; border-radius: 0.8mm; }
+
+    .pr-section { margin-top: 3.5mm; break-inside: avoid; }
+    .pr-section.pr-long { break-inside: auto; }
+    .pr-section h2 {
+        margin-bottom: 1.2mm !important; font-size: 10.5pt; font-weight: 700;
+        border-bottom: 0.3mm solid var(--pr-accent); break-after: avoid;
+    }
+    .pr-section h3 { font-size: 8.5pt; font-weight: 600; color: #444 !important; }
+
+    .pr-cols { display: grid; gap: 0 6mm; }
+    .pr-cols-2 { grid-template-columns: 1fr 1fr; }
+    .pr-cols-4 { grid-template-columns: repeat(4, 1fr); gap: 0 5mm; }
+    .pr-row { display: flex; align-items: center; gap: 1.5mm; min-width: 0; }
+    .pr-row > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .pr-row b { min-width: 4mm; text-align: right; }
+    .pr-dots { display: flex; gap: 0.6mm; }
+    .pr-dots i { width: 2.5mm; height: 2.5mm; border: 0.25mm solid #333; border-radius: 50%; }
+    .pr-dots i.on { background: #222; }
+    .pr-cols-4 .pr-dots i { width: 2.1mm; height: 2.1mm; }
+
+    .pr-ability { font-size: 8.5pt; }
+    .pr-off { color: #777 !important; }
+    .pr-against { display: flex; flex-wrap: wrap; gap: 0 5mm; }
+    .pr-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+    .pr-moves { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+    .pr-moves thead { display: table-header-group; }
+    .pr-moves th { text-align: left; font-size: 7.5pt; font-weight: 600; color: #555; }
+    .pr-moves th, .pr-moves td { padding: 0.6mm 2mm 0.6mm 0; vertical-align: top; }
+    .pr-moves tbody { break-inside: avoid; border-top: 0.2mm solid #bbb; }
+    .pr-moves small { font-size: 7.5pt; color: #444; }
+    .pr-effect td { padding-top: 0; font-size: 8pt; color: #333; }
+
+    .pr-team { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2mm 5mm; }
+    .pr-mon { display: flex; gap: 2mm; align-items: center; break-inside: avoid; }
+    .pr-mon > img { width: 15mm; height: 15mm; object-fit: contain; flex: none; }
+    .pr-mon span { display: block; font-size: 8pt; color: #333; }
+    .pr-mon .mega-stone-icon { width: 4mm; height: 4mm; vertical-align: middle; }
+
+    .pr-tick { display: inline-block; width: 3mm; height: 3mm; border: 0.3mm solid #333; border-radius: 0.6mm; }
+    .pr-tick.on { background: #222; }
+}

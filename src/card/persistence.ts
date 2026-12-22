@@ -147,14 +147,21 @@ export function loadCardSheet(p: PokedexEntry, ctx: CardContext): CardSheet {
 /** False when the browser refused the write — its storage is full — and the
     sheet on screen is therefore NOT kept. The caller says so: this used to
     swallow the failure, and a card went on showing edits that were gone at
-    the next reload. */
+    the next reload.
+
+    The trainer's slot says which species it holds, and a save never changes
+    that. It used to: a card tab the browser had put to sleep came back from
+    its old address after the Pokémon had evolved elsewhere, and its next save
+    turned the species back without a word. Now nothing is written, and the
+    card moves to the species in the slot (`syncFromStorage`). Changing it on
+    purpose is `setSlotSpecies`, or an evolution. */
 export function saveCardSheet(p: PokedexEntry, ctx: CardContext, sheet: CardSheet): boolean {
     if (ctx.inTrainerMode) {
         const w = readWorking();
         const entry = trainerMonEntry(w, ctx);
+        if (entry && entry.dexId && entry.dexId !== p._id) return true;
         if (entry) {
             entry.sheet = sheet;
-            /* Keep the trainer's species in sync if it was changed */
             entry.dexId = p._id;
             try { localStorage.setItem(WORKING_KEY, JSON.stringify(w)); } catch { return false; }
         }
@@ -162,6 +169,22 @@ export function saveCardSheet(p: PokedexEntry, ctx: CardContext, sheet: CardShee
     }
     try { localStorage.setItem(cardStorageKey(ctx, p._id), JSON.stringify(sheet)); }
     catch { return false; }
+    return true;
+}
+
+/** The species a trainer's slot holds, for a card opened from one. */
+export function slotSpecies(ctx: CardContext): string | null {
+    return ctx.inTrainerMode ? trainerMonEntry(readWorking(), ctx)?.dexId || null : null;
+}
+
+/** Puts another species in the slot, its sheet kept: Load Pokémon on a card
+    opened from a trainer. False when storage refused it. */
+export function setSlotSpecies(ctx: CardContext, dexId: string): boolean {
+    const w = readWorking();
+    const entry = trainerMonEntry(w, ctx);
+    if (!entry) return true;
+    entry.dexId = dexId;
+    try { localStorage.setItem(WORKING_KEY, JSON.stringify(w)); } catch { return false; }
     return true;
 }
 

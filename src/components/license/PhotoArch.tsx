@@ -29,7 +29,8 @@ export function PhotoArch({ onAdjust, onOpenEquipment }: {
         setFullRes(null);
         if (!sheet.photoFile) return;
         let live = true;
-        readCustomImage('Trainers', sheet.photoFile).then((url) => { if (live && url) setFullRes(url); });
+        void readCustomImage('Trainers', sheet.photoFile).then((url) => { if (live && url) setFullRes(url); })
+            .catch(() => { /* not readable: the copy in the sheet stays */ });
         return () => { live = false; };
     }, [sheet.photoFile]);
 
@@ -53,7 +54,7 @@ export function PhotoArch({ onAdjust, onOpenEquipment }: {
     const removePhoto = () => {
         const oldFile = sheet.photoFile;
         store.update((s) => { s.photo = ''; s.photoFile = ''; });
-        if (oldFile) deleteCustomImage('Trainers', oldFile);
+        if (oldFile) void deleteCustomImage('Trainers', oldFile);
     };
 
     return (
@@ -114,7 +115,7 @@ export function PhotoArch({ onAdjust, onOpenEquipment }: {
                 onChange={(e) => {
                     const file = e.currentTarget.files?.[0];
                     e.currentTarget.value = '';
-                    if (file) upload(file);
+                    if (file) void upload(file);
                 }}
             />
         </>

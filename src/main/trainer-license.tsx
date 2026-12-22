@@ -1,3 +1,4 @@
+import '../lib/frameGuard';
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DATA_BASE } from '../data/paths';

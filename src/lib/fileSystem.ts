@@ -44,7 +44,7 @@ export function getDirHandle(): FileSystemDirectoryHandle | null { return dirHan
 
 export function rememberDirHandle(handle: FileSystemDirectoryHandle | null): void {
     dirHandle = handle;
-    if (handle) idbSet(IDB_HANDLE_KEY, handle);
+    if (handle) void idbSet(IDB_HANDLE_KEY, handle).catch(() => { /* asked for again next time */ });
 }
 
 /** Restore the folder chosen in an earlier session, without prompting. */

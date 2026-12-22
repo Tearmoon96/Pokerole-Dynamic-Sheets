@@ -20,11 +20,12 @@ import { useTour } from '../../lib/tour';
 import { GuidedTour, TourButton, useFirstTimeTour } from '../common/Tour';
 import { tableSteps } from './tour/steps';
 import { TableConfirm } from './TableConfirm';
+import { ConnectionStatus, OldPageBanner } from './ConnectionStatus';
 import type { TableAsk } from './TableConfirm';
 
 export function TableView() {
     const { session, state } = useTable();
-    const { status, isHost, hostOnline, pending } = state;
+    const { isHost, pending } = state;
     const map = session.map.view;
     const music = session.music.view;
     const mapOn = map.show && (!!map.url || map.loading !== null || !!map.error);
@@ -40,10 +41,6 @@ export function TableView() {
 
     /* First time in this role on this browser: offer the tour. */
     useFirstTimeTour(tourId);
-
-    const connection = status === 'online'
-        ? (isHost || hostOnline ? 'live' : 'waiting')
-        : status === 'connecting' ? 'connecting' : 'offline';
 
     /* The name the GM's roster gives me: a name someone else already had
        comes back with a number after it, and rolls carry that one. */
@@ -61,21 +58,12 @@ export function TableView() {
         </div>
     );
 
-    const CONNECTION_TEXT: Record<string, string> = {
-        live: 'Connected',
-        waiting: 'Waiting for the GM',
-        connecting: 'Reconnecting…',
-        offline: 'Offline',
-    };
-
     return (
         <div className="table-page">
             <header className="table-bar" data-tour="bar">
                 <h1><i className="fa-solid fa-dice"></i> Rolling Table</h1>
 
-                <span className={'conn conn-' + connection}>
-                    <i className="fa-solid fa-circle"></i> {CONNECTION_TEXT[connection]}
-                </span>
+                <ConnectionStatus />
 
                 {isHost && <span className="role-badge"><i className="fa-solid fa-crown"></i> Game Master</span>}
 
@@ -106,6 +94,8 @@ export function TableView() {
             {state.statusDetail && (
                 <p className="table-banner">{state.statusDetail}</p>
             )}
+
+            <OldPageBanner />
 
             {silenced && (
                 <p className="table-sound-banner" role="status">

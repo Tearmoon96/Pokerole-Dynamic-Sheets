@@ -1,3 +1,4 @@
+import { safeParse } from '../lib/safeJson';
 import { TRAINER_MARKER } from './constants';
 import { genId } from './defaults';
 import { normalizeState } from './normalize';
@@ -29,13 +30,13 @@ export interface RestoreConflict { name: string; reason: string }
 
 export type RestoreVerdict =
     /* No folder access at all: nothing could be checked. */
-    | { kind: 'unverified'; message: string }
+    | { kind: 'unverified'; icon: string; message: string }
     /* Read the folder and everything lined up. */
-    | { kind: 'match'; message: string }
+    | { kind: 'match'; icon: string; message: string }
     /* Read the folder and something differs; the user has to choose. */
     | { kind: 'conflict'; conflicts: RestoreConflict[]; disk: DiskTrainer[] }
     /* The folder itself could not be read. */
-    | { kind: 'unreadable'; message: string };
+    | { kind: 'unreadable'; icon: string; message: string };
 
 /** Rebuild working-set entries from a stored session. Handles are not
     serialisable, so they start null and are relinked by the disk check. */
@@ -58,7 +59,7 @@ export async function verifyRestoreAgainstDisk(trainers: WorkingTrainer[]): Prom
         trainers.forEach((t) => { t.savedJson = undefined; });   // can't verify -> treat as unsaved
         return {
             kind: 'unverified',
-            message: '<i class="fa-solid fa-triangle-exclamation"></i> Restored from the browser'
+            icon: 'fa-triangle-exclamation', message: 'Restored from the browser'
                 + ' — not verified against disk. Save All to be safe.',
         };
     }
@@ -72,7 +73,7 @@ export async function verifyRestoreAgainstDisk(trainers: WorkingTrainer[]): Prom
         trainers.forEach((t) => { t.savedJson = undefined; });
         return {
             kind: 'unverified',
-            message: '<i class="fa-solid fa-triangle-exclamation"></i> Folder access denied'
+            icon: 'fa-triangle-exclamation', message: 'Folder access denied'
                 + ' — restored data not verified against disk.',
         };
     }
@@ -83,7 +84,7 @@ export async function verifyRestoreAgainstDisk(trainers: WorkingTrainer[]): Prom
         for await (const entry of dirEntries(handle)) {
             if (entry.kind === 'file' && entry.name.toLowerCase().endsWith('.json')) {
                 try {
-                    const parsed = JSON.parse(await (await (entry as FileSystemFileHandle).getFile()).text());
+                    const parsed = safeParse(await (await (entry as FileSystemFileHandle).getFile()).text()) as Record<string, unknown> | null;
                     if (parsed && parsed[TRAINER_MARKER]) {
                         const norm = normalizeState(parsed);
                         disk[norm.id] = { entry: entry as FileSystemFileHandle, fileName: entry.name, data: norm };
@@ -94,7 +95,7 @@ export async function verifyRestoreAgainstDisk(trainers: WorkingTrainer[]): Prom
     } catch {
         return {
             kind: 'unreadable',
-            message: '<i class="fa-solid fa-triangle-exclamation"></i> Could not read the folder to verify.',
+            icon: 'fa-triangle-exclamation', message: 'Could not read the folder to verify.',
         };
     }
 
@@ -118,6 +119,6 @@ export async function verifyRestoreAgainstDisk(trainers: WorkingTrainer[]): Prom
     if (conflicts.length) return { kind: 'conflict', conflicts, disk: Object.values(disk) };
     return {
         kind: 'match',
-        message: '<i class="fa-solid fa-circle-check"></i> Restored session matches the files on disk.',
+        icon: 'fa-circle-check', message: 'Restored session matches the files on disk.',
     };
 }

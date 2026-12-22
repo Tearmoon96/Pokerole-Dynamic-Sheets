@@ -1,3 +1,4 @@
+import '../lib/frameGuard';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ContactApp } from '../components/contact/ContactApp';
